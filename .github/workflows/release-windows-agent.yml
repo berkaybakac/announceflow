@@ -1,0 +1,58 @@
+name: Release Windows Agent
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r agent/requirements-agent.txt
+
+      - name: Build EXE
+        working-directory: agent
+        run: |
+          python build_agent.py
+
+      - name: Smoke test - EXE exists
+        working-directory: agent
+        run: |
+          $exe = "dist\AnnounceFlowAgent.exe"
+          if (!(Test-Path $exe)) {
+            Write-Error "EXE not found at $exe"
+            exit 1
+          }
+          Write-Host "PASS: EXE built successfully"
+        shell: pwsh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnnounceFlowAgent-Windows-${{ github.ref_name }}
+          path: agent/dist/AnnounceFlowAgent.exe
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: agent/dist/AnnounceFlowAgent.exe
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
