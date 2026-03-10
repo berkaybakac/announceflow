@@ -1278,6 +1278,12 @@ class AgentGUI:
         )
         self._status_label.pack()
 
+        tk.Label(
+            status_frame,
+            text="AnnounceFlow tarafından geliştirilmiştir.",
+            font=("Segoe UI", 8), bg=_BG_HEADER, fg=_FG_DIM,
+        ).pack(pady=(0, 2))
+
     # --------------- Actions ---------------
 
     def start_music(self):
