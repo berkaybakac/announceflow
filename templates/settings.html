@@ -9,8 +9,10 @@
 
 <div class="page-header">
     <h1 class="page-title" style="display: inline-flex; align-items: center; gap: 10px;">
-        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 28px; height: 28px; color: var(--primary);">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12a7.5 7.5 0 0012.75 5.303l2.098 2.099a.75.75 0 101.06-1.06l-2.098-2.099A7.5 7.5 0 104.5 12z" />
+        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+            style="width: 28px; height: 28px; color: var(--primary);">
+            <path stroke-linecap="round" stroke-linejoin="round"
+                d="M4.5 12a7.5 7.5 0 0012.75 5.303l2.098 2.099a.75.75 0 101.06-1.06l-2.098-2.099A7.5 7.5 0 104.5 12z" />
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 8.25v3.75l2.25 2.25" />
         </svg>
         Ayarlar
@@ -22,8 +24,10 @@
 <div class="card animate-in">
     <div class="card-header">
         <h3 class="card-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; color: var(--primary);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+                style="width: 20px; height: 20px; color: var(--primary);">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
             </svg>
             Çalışma Saatleri (Mesai)
         </h3>
@@ -35,8 +39,8 @@
     <form action="/api/settings/working-hours" method="POST">
         <div style="margin-bottom: 16px;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                <input id="workingHoursToggle" type="checkbox" name="working_hours_enabled" value="1" {{ 'checked' if working_hours_enabled
-                    else '' }} style="width: 20px; height: 20px;">
+                <input id="workingHoursToggle" type="checkbox" name="working_hours_enabled" value="1" {{ 'checked' if
+                    working_hours_enabled else '' }} style="width: 20px; height: 20px;">
                 <span>Çalışma saatleri dışında sistemi sessizleştir</span>
             </label>
             <small style="color: var(--text-muted); display: block; margin-top: 8px;">
@@ -58,9 +62,11 @@
             </div>
         </div>
 
-        <button type="submit" class="btn btn-primary" style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;">
+        <button type="submit" class="btn btn-primary"
+            style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;">
             <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 18px; height: 18px;">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3.75v5.25h7.5V3.75M8.25 15h7.5" />
             </svg>
             Kaydet
@@ -85,8 +91,10 @@
 <div class="card animate-in">
     <div class="card-header">
         <h3 class="card-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; color: var(--warning);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3 20.25h18M4.5 20.25V10.5a1.5 1.5 0 011.5-1.5h12a1.5 1.5 0 011.5 1.5v9.75M9 20.25V12h6v8.25M8.25 9V6.75a3.75 3.75 0 117.5 0V9" />
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+                style="width: 20px; height: 20px; color: var(--warning);">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M3 20.25h18M4.5 20.25V10.5a1.5 1.5 0 011.5-1.5h12a1.5 1.5 0 011.5 1.5v9.75M9 20.25V12h6v8.25M8.25 9V6.75a3.75 3.75 0 117.5 0V9" />
             </svg>
             Ezan Vakitleri
         </h3>
@@ -98,8 +106,8 @@
     <form action="/api/settings/prayer-times" method="POST">
         <div style="margin-bottom: 16px;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                <input id="prayerTimesToggle" type="checkbox" name="prayer_times_enabled" value="1" {{ 'checked' if prayer_times_enabled
-                    else '' }} style="width: 20px; height: 20px;">
+                <input id="prayerTimesToggle" type="checkbox" name="prayer_times_enabled" value="1" {{ 'checked' if
+                    prayer_times_enabled else '' }} style="width: 20px; height: 20px;">
                 <span>Ezan vakitlerinde sistemi sessizleştir</span>
             </label>
             <small style="color: var(--text-muted); display: block; margin-top: 8px;">
@@ -133,9 +141,12 @@
         </div>
         {% endif %}
 
-        <button type="submit" class="btn btn-primary" style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;" onclick="return validatePrayerForm()">
+        <button type="submit" class="btn btn-primary"
+            style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;"
+            onclick="return validatePrayerForm()">
             <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 18px; height: 18px;">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3.75v5.25h7.5V3.75M8.25 15h7.5" />
             </svg>
             Kaydet
@@ -147,14 +158,17 @@
 <div class="card animate-in">
     <div class="card-header">
         <h3 class="card-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; color: var(--primary);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V7.875a4.125 4.125 0 10-8.25 0V10.5m-.75 0h9a2.25 2.25 0 012.25 2.25v6A2.25 2.25 0 0116.5 21h-9a2.25 2.25 0 01-2.25-2.25v-6a2.25 2.25 0 012.25-2.25z" />
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+                style="width: 20px; height: 20px; color: var(--primary);">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M16.5 10.5V7.875a4.125 4.125 0 10-8.25 0V10.5m-.75 0h9a2.25 2.25 0 012.25 2.25v6A2.25 2.25 0 0116.5 21h-9a2.25 2.25 0 01-2.25-2.25v-6a2.25 2.25 0 012.25-2.25z" />
             </svg>
             Yönetici Bilgileri
         </h3>
     </div>
 
-    <form action="/api/settings/credentials" method="POST" id="credentialsForm" onsubmit="return validatePasswordForm();">
+    <form action="/api/settings/credentials" method="POST" id="credentialsForm"
+        onsubmit="return validatePasswordForm();">
         <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px;">
             <div class="form-group" style="margin: 0;">
                 <label class="form-label">Kullanıcı Adı</label>
@@ -163,12 +177,14 @@
 
             <div class="form-group" style="margin: 0;">
                 <label class="form-label">Yeni Şifre</label>
-                <input type="password" class="form-input" name="password" id="newPassword" placeholder="Değiştirmek için doldurun">
+                <input type="password" class="form-input" name="password" id="newPassword"
+                    placeholder="Değiştirmek için doldurun">
             </div>
 
             <div class="form-group" style="margin: 0;">
                 <label class="form-label">Şifre Tekrar</label>
-                <input type="password" class="form-input" name="password_confirm" id="confirmPassword" placeholder="Şifreyi tekrar girin">
+                <input type="password" class="form-input" name="password_confirm" id="confirmPassword"
+                    placeholder="Şifreyi tekrar girin">
             </div>
         </div>
 
@@ -176,9 +192,11 @@
             Şifreler eşleşmiyor.
         </div>
 
-        <button type="submit" class="btn btn-primary" style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;">
+        <button type="submit" class="btn btn-primary"
+            style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;">
             <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 18px; height: 18px;">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M17.25 3.75H6.75A2.25 2.25 0 004.5 6v12A2.25 2.25 0 006.75 20.25h10.5A2.25 2.25 0 0019.5 18V6a2.25 2.25 0 00-2.25-2.25z" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3.75v5.25h7.5V3.75M8.25 15h7.5" />
             </svg>
             Kaydet
@@ -190,8 +208,10 @@
 <div class="card animate-in">
     <div class="card-header">
         <h3 class="card-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; color: var(--primary);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+                style="width: 20px; height: 20px; color: var(--primary);">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
             </svg>
             Zamanlayıcı
         </h3>
@@ -218,8 +238,10 @@
 <div class="card animate-in">
     <div class="card-header">
         <h3 class="card-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; color: var(--primary);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M11.25 10.5h1.5v6h-1.5v-6zm0-3h1.5V9h-1.5V7.5z" />
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor"
+                style="width: 20px; height: 20px; color: var(--primary);">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M11.25 10.5h1.5v6h-1.5v-6zm0-3h1.5V9h-1.5V7.5z" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 100-18 9 9 0 000 18z" />
             </svg>
             Hakkında
@@ -227,15 +249,12 @@
     </div>
 
     <div style="text-align: center; padding: 20px; color: var(--text-secondary);">
-        <div style="width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 16px; background: var(--bg-input); display: grid; place-items: center;">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 32px; height: 32px; color: var(--primary);">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 9l10.5-3m0 6.553v3.75a2.25 2.25 0 01-1.632 2.163l-1.32.377a1.803 1.803 0 11-.99-3.467l2.31-.66a2.25 2.25 0 001.632-2.163zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 01-1.632 2.163l-1.32.377a1.803 1.803 0 01-.99-3.467l2.31-.66A2.25 2.25 0 009 15.553z" />
-            </svg>
-        </div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>
         <h4 style="font-size: 1.25rem; margin-bottom: 8px; color: var(--text-primary);">AnnounceFlow</h4>
         <p>Planlı müzik ve anons sistemi</p>
         <p style="font-size: 0.85rem; margin-top: 16px; color: var(--text-muted);">Sürüm v2.0.0</p>
-        <p style="font-size: 0.85rem; margin-top: 6px; color: var(--text-muted);">AnnounceFlow tarafından geliştirilmiştir.</p>
+        <p style="font-size: 0.85rem; margin-top: 6px; color: var(--text-muted);">AnnounceFlow tarafından
+            geliştirilmiştir.</p>
         <p style="font-size: 0.85rem; margin-top: 12px; color: var(--text-muted);">
             Teknik Destek:
             <a href="tel:00000000000" style="color: var(--primary); text-decoration: none;">00000000000</a>
