@@ -183,6 +183,30 @@ python main.py
 
 The deployment script handles file synchronization via rsync, dependency installation, systemd service configuration, automatic restart, and health check verification.
 
+### Windows Agent Download (Web Panel)
+
+To avoid sending the EXE file manually, the technical team can download it from the web panel:
+
+- Login to panel and open: `Settings > Windows Agent`
+- Click `Agent İndir` button
+
+Server-side source file:
+
+- `agent/releases/AnnounceFlowAgent.exe`
+
+Operational flow:
+
+1. Place/update the EXE at `agent/releases/AnnounceFlowAgent.exe` on your deployment machine.
+2. Run normal Pi deployment: `./deploy.sh <pi-host>`
+3. EXE is copied to the Pi together with project files and served by `/downloads/agent/latest`.
+
+Notes:
+
+- Keep a single latest EXE with the same filename.
+- EXE files are gitignored; do not commit binaries.
+- LAN speed optimization: deploy uses rsync without compression by default. If needed, enable compression with:
+  `DEPLOY_RSYNC_COMPRESS=1 ./deploy.sh <pi-host>`
+
 ---
 
 ## Testing
