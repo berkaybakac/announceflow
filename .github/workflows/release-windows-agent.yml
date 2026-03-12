@@ -45,7 +45,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnnounceFlowAgent-Windows-${{ github.ref_name }}
+          name: AnnounceFlow-Windows-${{ github.ref_name }}
           path: agent/dist/AnnounceFlowAgent.exe
 
       - name: Create Release
