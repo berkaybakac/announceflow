@@ -295,8 +295,8 @@ def test_login_empty_url_falls_back_to_current_api_base(monkeypatch):
     agent_mod = _import_agent()
     gui = _make_gui(agent_mod)
     gui.url_entry.get.return_value = ""
-    gui.agent.api_base = "http://current.local:5001"
-    gui.agent.config = {"api_base": "http://current.local:5001"}
+    gui.agent.api_base = "http://speaker.example:5001"
+    gui.agent.config = {"api_base": "http://speaker.example:5001"}
     gui.agent.login.return_value = {"success": True}
 
     monkeypatch.setattr(agent_mod, "save_agent_config", lambda cfg: True)
@@ -305,4 +305,4 @@ def test_login_empty_url_falls_back_to_current_api_base(monkeypatch):
 
     gui.do_login()
 
-    assert gui.agent.api_base == "http://current.local:5001"
+    assert gui.agent.api_base == "http://speaker.example:5001"
