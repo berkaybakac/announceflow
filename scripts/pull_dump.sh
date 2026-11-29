@@ -14,7 +14,7 @@
 #
 # Usage:
 #   scripts/pull_dump.sh <host> [dest-dir]
-#   scripts/pull_dump.sh speaker.example ~/announceflow-dumps
+#   PI_USER="<ssh-user>" scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"
 # Then:
 #   python3 scripts/usage_report.py --dir ~/announceflow-dumps/<host>-<date>
 
@@ -25,11 +25,11 @@ if [ $# -lt 1 ]; then
     exit 1
 fi
 
-PI_USER="${PI_USER:-device-user}"
+: "${PI_USER:?Set PI_USER to the device SSH account}"
 HOST="$1"
 DEST_ROOT="${2:-$HOME/announceflow-dumps}"
 DEST="${DEST_ROOT}/${HOST}-$(date +%Y%m%d)"
-REMOTE_DIR="/home/${PI_USER}/announceflow"
+REMOTE_DIR="announceflow"
 REMOTE_DB_COPY="/tmp/announceflow_dump_$$.db"
 TARGET="${PI_USER}@${HOST}"
 

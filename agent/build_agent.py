@@ -9,10 +9,6 @@ import os
 def build():
     """Build the agent executable."""
     agent_path = os.path.join(os.path.dirname(__file__), "agent.py")
-    config_data = (
-        "agent_config.json;." if os.name == "nt" else "agent_config.json:."
-    )
-
     sep = ";" if os.name == "nt" else ":"
 
     # PyInstaller command
@@ -24,8 +20,6 @@ def build():
         "--onefile",  # Single executable
         "--noconsole",  # No console window (GUI app)
         "--name", "AnnounceFlowAgent",
-        "--add-data",
-        config_data,
         # Keyring backend modules are resolved dynamically; include all submodules.
         "--collect-submodules",
         "keyring",

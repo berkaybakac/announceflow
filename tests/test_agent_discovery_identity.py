@@ -162,3 +162,17 @@ def test_device_id_path_uses_active_runtime_dir(agent_mod, monkeypatch, tmp_path
     assert active_file.exists()
     assert active_file.read_text(encoding="utf-8").strip() == device_id
     assert not stale_file.exists()
+
+
+def test_old_agent_settings_survive_first_local_save(agent_mod, tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    legacy = tmp_path / "agent_config.json"
+    old = {"api_base": "http://speaker.example:5001", "expected_instance_id": "site-id"}
+    legacy.write_text(json.dumps(old))
+    assert agent_mod.load_agent_config() == old
+    updated = {**old, "device_name": "desk"}
+    agent_mod.save_agent_config(updated)
+    assert agent_mod.load_agent_config() == updated
+    assert json.loads(legacy.read_text()) == old

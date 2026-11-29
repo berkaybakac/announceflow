@@ -105,12 +105,12 @@ def _resolve_credentials(
     username = (
         cli_username
         or os.environ.get("ANNOUNCEFLOW_TEST_USERNAME")
-        or str(config.get("admin_username", "admin"))
+        or config.get("admin_username")
     )
     password = (
         cli_password
         or os.environ.get("ANNOUNCEFLOW_TEST_PASSWORD")
-        or str(config.get("admin_password", "CHANGEME"))
+        or config.get("admin_password")
     )
     return username, password
 
@@ -163,7 +163,7 @@ def _login(session: requests.Session, base_url: str, username: str, password: st
         )
     except requests.RequestException:
         return False
-    return response.status_code in (200, 302)
+    return response.status_code == 302 and response.headers.get("Location") == "/"
 
 
 def main() -> int:
@@ -192,7 +192,6 @@ def main() -> int:
 
     config = _load_json(CONFIG_PATH, {})
     base_url = _resolve_base_url(args.base_url, config)
-    username, password = _resolve_credentials(args.username, args.password, config)
 
     city = str(config.get("prayer_times_city", "")).strip() or "Istanbul"
     district = str(config.get("prayer_times_district", "")).strip() or "Merkez"
@@ -211,6 +210,10 @@ def main() -> int:
         print("[dry-run] Would inject prayer cache entry for current minute")
         print("[dry-run] Would restore backups in finally")
         return 0
+
+    username, password = _resolve_credentials(args.username, args.password, config)
+    if not username or not password or password.startswith(("pbkdf2:", "scrypt:")):
+        parser.error("Supply the installation login via ANNOUNCEFLOW_TEST_USERNAME and ANNOUNCEFLOW_TEST_PASSWORD")
 
     backups: dict[Path, tuple[Optional[Path], bool]] = {}
     session = requests.Session()

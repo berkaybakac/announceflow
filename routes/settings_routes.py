@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from flask import Blueprint, request, jsonify, send_file
 from werkzeug.security import generate_password_hash
+from services.admin_credentials import validate_new_admin_password
 from services.config_service import load_config, save_config
 from utils.helpers import login_required, _flash_redirect
 
@@ -46,10 +47,16 @@ def api_update_credentials():
         if password != password_confirm:
             return _flash_redirect("Şifreler eşleşmiyor!", "error", "settings")
 
+        try:
+            validate_new_admin_password(password, config)
+        except ValueError:
+            return _flash_redirect("Kuruluma özel, kurtarma şifresinden farklı bir şifre seçin.", "error", "settings")
+
         logger.info("Admin password changed")
         config["admin_password"] = generate_password_hash(password)
 
-    save_config(config)
+    if not save_config(config):
+        return _flash_redirect("Bilgiler kaydedilemedi.", "error", "settings")
     return _flash_redirect("Yönetici bilgileri güncellendi", "success", "settings")
 
 

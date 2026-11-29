@@ -8,8 +8,8 @@ CREATE TABLE media_files (
             duration_seconds INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-INSERT INTO media_files VALUES(1,'song.mp3','/home/device-user/announceflow/media/music/song.mp3','music',180,'2026-10-06 12:51:11');
-INSERT INTO media_files VALUES(2,'anons.mp3','/home/device-user/announceflow/media/announcements/anons.mp3','announcement',12,'2026-10-06 12:51:11');
+INSERT INTO media_files VALUES(1,'song.mp3','/srv/announceflow/media/music/song.mp3','music',180,'2026-10-06 12:51:11');
+INSERT INTO media_files VALUES(2,'anons.mp3','/srv/announceflow/media/announcements/anons.mp3','announcement',12,'2026-10-06 12:51:11');
 CREATE TABLE one_time_schedules (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             media_id INTEGER NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE playback_state (
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, playlist_json TEXT, playlist_index INTEGER DEFAULT -1, playlist_loop INTEGER DEFAULT 1, playlist_active INTEGER DEFAULT 0,
             FOREIGN KEY (current_media_id) REFERENCES media_files (id) ON DELETE SET NULL
         );
-INSERT INTO playback_state VALUES(1,NULL,0.0,0,37,'2026-10-06 12:51:11','["/home/device-user/announceflow/media/music/song.mp3"]',0,1,1);
+INSERT INTO playback_state VALUES(1,NULL,0.0,0,37,'2026-10-06 12:51:11','["/srv/announceflow/media/music/song.mp3"]',0,1,1);
 INSERT INTO sqlite_sequence VALUES('media_files',2);
 INSERT INTO sqlite_sequence VALUES('one_time_schedules',1);
 INSERT INTO sqlite_sequence VALUES('recurring_schedules',2);

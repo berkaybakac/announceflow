@@ -220,18 +220,20 @@ class TestResolveStreamHost:
         assert gui._resolve_stream_host() == "192.0.2.50"
 
 
-# --------------- 7. _resolve_stream_host: invalid URL fallback ---------------
+# --------------- 7. _resolve_stream_host: invalid URL error ---------------
 
 
-    def test_invalid_url_fallback(self):
+    def test_invalid_url_rejected(self):
         gui = _make_gui()
         gui.agent.api_base = "not-a-valid-url"
-        assert gui._resolve_stream_host() == "speaker.example"
+        with pytest.raises(ValueError, match="Sunucu adresi"):
+            gui._resolve_stream_host()
 
-    def test_empty_url_fallback(self):
+    def test_empty_url_rejected(self):
         gui = _make_gui()
         gui.agent.api_base = ""
-        assert gui._resolve_stream_host() == "speaker.example"
+        with pytest.raises(ValueError, match="Sunucu adresi"):
+            gui._resolve_stream_host()
 
 
 # --------------- 8. _on_done callbacks are UI-only ---------------
@@ -996,10 +998,11 @@ class TestHostnameDisplay:
         gui.agent.api_base = "http://192.0.2.42:5001"
         assert gui._resolve_stream_host() == "192.0.2.42"
 
-    def test_hostname_fallback_on_empty(self):
+    def test_hostname_required(self):
         gui = _make_gui_for_polling()
         gui.agent.api_base = ""
-        assert gui._resolve_stream_host() == "speaker.example"
+        with pytest.raises(ValueError, match="Sunucu adresi"):
+            gui._resolve_stream_host()
 
 
 # --------------- 12. ModernSlider card_bg ---------------

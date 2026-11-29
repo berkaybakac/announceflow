@@ -6,11 +6,12 @@ import os
 import logging
 import secrets
 import re
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import generate_password_hash
 import json
 import shutil
 import time
 from datetime import datetime
+from flask.sessions import SecureCookieSessionInterface
 from flask import (
     Flask,
     render_template,
@@ -28,6 +29,9 @@ from player import get_player
 from scheduler import get_scheduler
 from logger import log_web
 from services.config_service import load_config, save_config, load_dotenv_if_present
+from services.admin_credentials import (
+    is_installation_password, password_matches, validate_new_admin_password,
+)
 from services.release_service import load_release_stamp
 from utils.time_utils import parse_storage_datetime_to_local
 
@@ -65,9 +69,15 @@ def _resolve_secret_key() -> str:
     return generated
 
 
+# Invalidate sessions issued under the shared-credential policy, including agent cookies.
+app.session_interface = SecureCookieSessionInterface()
+app.session_interface.salt = "announceflow-panel-session-v2"
 app.secret_key = _resolve_secret_key()
 
+PROVISION_COMMAND = "python3 scripts/reset_admin_password.py --username '<panel-user>'"
 _boot_config = load_config()
+if not _boot_config.get("admin_username") or not is_installation_password(_boot_config.get("admin_password")):
+    logger.warning("Admin login requires local provisioning. Run %s and restart AnnounceFlow.", PROVISION_COMMAND)
 MEDIA_FOLDER = str(_boot_config.get("media_folder", "media")).strip() or "media"
 
 # Ensure media directories exist
@@ -108,43 +118,16 @@ from utils.helpers import login_required
 # ============ AUTH HELPERS ============
 
 
-def _verify_password(plain: str, stored: str) -> bool:
-    """Verify password against stored value (hash or legacy plaintext)."""
-    if stored.startswith(("pbkdf2:", "scrypt:")):
-        return check_password_hash(stored, plain)
-    return plain == stored
-
-
-def _config_flag_enabled(value) -> bool:
-    """Return False only for explicit false-like config values."""
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return False
-    return str(value).strip().lower() not in {"0", "false", "no", "off", ""}
-
-
 def _is_recovery_login(username: str, password: str, config: dict) -> bool:
-    """Check the field emergency recovery credential."""
-    if not _config_flag_enabled(config.get("admin_recovery_enabled", True)):
-        return False
-
-    recovery_user = str(config.get("admin_recovery_username", "admin"))
-    recovery_pass = str(config.get("admin_recovery_password", "CHANGEME"))
-    return username == recovery_user and _verify_password(password, recovery_pass)
-
-
-def _reset_admin_credentials_for_recovery(config: dict) -> bool:
-    """Reset web admin credential to the configured emergency credential."""
-    recovery_user = (
-        str(config.get("admin_recovery_username", "admin")).strip() or "admin"
+    enabled = str(config.get("admin_recovery_enabled", False)).strip().lower()
+    return (
+        enabled in {"true", "1", "yes", "on"}
+        and bool(username)
+        and username == config.get("admin_recovery_username")
+        and is_installation_password(password)
+        and password_matches(password, config.get("admin_recovery_password"))
+        and not password_matches(password, config.get("admin_password"))
     )
-    recovery_pass = str(config.get("admin_recovery_password", "CHANGEME"))
-
-    config["admin_username"] = recovery_user
-    config["admin_password"] = generate_password_hash(recovery_pass)
-    return save_config(config)
-
 
 
 # ============ AUTH ROUTES ============
@@ -152,28 +135,26 @@ def _reset_admin_credentials_for_recovery(config: dict) -> bool:
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    config = load_config()
+    valid_user = config.get("admin_username")
+    valid_pass = config.get("admin_password")
+    needs_setup = not valid_user or not is_installation_password(valid_pass)
     if request.method == "POST":
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
 
-        config = load_config()
-        valid_user = config.get("admin_username", "admin")
-        valid_pass = config.get("admin_password", "CHANGEME")
+        matches_admin = bool(username) and username == valid_user and password_matches(password, valid_pass)
+        if matches_admin and not is_installation_password(password):
+            # A salted hash of a retired password is identifiable when presented.
+            needs_setup = True
+            logger.warning("Retired admin credential rejected. Run %s and restart AnnounceFlow.", PROVISION_COMMAND)
 
-        if username == valid_user and _verify_password(password, valid_pass):
-            session.pop("force_password_change", None)
+        if not needs_setup and matches_admin:
+            session.clear()
             session["logged_in"] = True
             log_web("login", {"username": username})
             return redirect(url_for("index"))
-        elif _is_recovery_login(username, password, config):
-            if not _reset_admin_credentials_for_recovery(config):
-                logger.error("Emergency admin recovery failed: config save failed")
-                flash(
-                    "Şifre sıfırlanamadı. Lütfen teknik destek ile iletişime geçin.",
-                    "error",
-                )
-                return render_template("login.html")
-
+        elif not needs_setup and _is_recovery_login(username, password, config):
             session.clear()
             session["logged_in"] = True
             session["force_password_change"] = True
@@ -206,7 +187,7 @@ def login():
             )
             flash("Hatalı kullanıcı adı veya şifre!", "error")
 
-    return render_template("login.html")
+    return render_template("login.html", needs_setup=needs_setup, provision_command=PROVISION_COMMAND)
 
 
 @app.route("/change-password", methods=["GET", "POST"])
@@ -221,6 +202,11 @@ def change_password():
             flash("Şifreler eşleşmiyor!", "error")
         else:
             config = load_config()
+            try:
+                validate_new_admin_password(password, config)
+            except ValueError:
+                flash("Kuruluma özel, kurtarma şifresinden farklı bir şifre seçin.", "error")
+                return render_template("change_password.html")
             config["admin_password"] = generate_password_hash(password)
             if not save_config(config):
                 flash("Şifre kaydedilemedi. Lütfen tekrar deneyin.", "error")
@@ -491,7 +477,7 @@ def settings():
         "settings.html",
         active_page="settings",
         volume=get_player().get_volume(),
-        admin_username=config.get("admin_username", "admin"),
+        admin_username=config.get("admin_username", ""),
         # Working hours settings
         working_hours_enabled=config.get("working_hours_enabled", False),
         working_hours_start=config.get("working_hours_start", "09:00"),

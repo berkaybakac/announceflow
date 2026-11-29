@@ -65,15 +65,15 @@ def _resolve_base_url() -> str:
 
 def _resolve_credentials() -> tuple[str, str]:
     username = os.environ.get(
-        "ANNOUNCEFLOW_TEST_USERNAME", _LOCAL_CONFIG.get("admin_username", "admin")
+        "ANNOUNCEFLOW_TEST_USERNAME", _LOCAL_CONFIG.get("admin_username", "")
     )
     password = os.environ.get(
-        "ANNOUNCEFLOW_TEST_PASSWORD", _LOCAL_CONFIG.get("admin_password", "CHANGEME")
+        "ANNOUNCEFLOW_TEST_PASSWORD", _LOCAL_CONFIG.get("admin_password", "")
     )
     return username, password
 
 
-BASE_URL = _resolve_base_url()
+BASE_URL = _resolve_base_url() if __name__ == "__main__" or _live_api_tests_enabled() else None
 TEST_USERNAME, TEST_PASSWORD = _resolve_credentials()
 SESSION = requests.Session()
 
@@ -92,13 +92,14 @@ def test_health():
 
 def test_login():
     """Login calisiyor mu?"""
+    assert TEST_USERNAME and TEST_PASSWORD, "Provide installation-specific live-test credentials"
     r = SESSION.post(
         f"{BASE_URL}/login",
         data={"username": TEST_USERNAME, "password": TEST_PASSWORD},
         allow_redirects=False,
         timeout=5,
     )
-    assert r.status_code in [200, 302], f"Status: {r.status_code}"
+    assert r.status_code == 302 and r.headers.get("Location") == "/", f"Status: {r.status_code}"
     print("✓ Login OK")
 
 

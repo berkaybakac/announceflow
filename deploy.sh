@@ -7,15 +7,10 @@
 set -e  # Exit on error
 
 # Configuration
-PI_USER="${PI_USER:-device-user}"
-# Use 1st argument as host if provided, else default
-if [ -n "$1" ] && [ "$1" != "local" ]; then
-    PI_HOST="$1"
-else
-    PI_HOST="${PI_HOST:-speaker.example}"
+if [ "${1:-}" != "local" ]; then
+    PI_HOST="${1:-${PI_HOST:?Pass the device hostname or set PI_HOST}}"
+    : "${PI_USER:?Set PI_USER to the device SSH account}"
 fi
-
-DEST_DIR="/home/${PI_USER}/announceflow"
 SERVICE_NAME="announceflow.service"
 RELEASE_STAMP_FILE="release_stamp.json"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,6 +43,9 @@ BASE_RSYNC_EXCLUDES=(
     ".git"
     ".DS_Store"
     ".env"
+    ".env.*"
+    "agent_config.local.json"
+    "agent_config.json"
     "config.json"
     "agent/build"
     "agent/dist"
@@ -129,6 +127,14 @@ if [ "$1" == "local" ]; then
     echo "Running locally..."
     python main.py
     exit 0
+fi
+
+DEST_DIR="$(ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" 'printf "%s/announceflow" "$HOME"')"
+
+# Remote commands and systemd paths below require a shell-safe absolute directory.
+if [[ ! "${DEST_DIR}" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+    echo "Unsupported remote installation path. Check the SSH account home directory." >&2
+    exit 1
 fi
 
 echo "Deploying to Raspberry Pi: ${PI_HOST}"

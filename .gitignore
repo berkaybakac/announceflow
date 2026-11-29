@@ -17,6 +17,11 @@ Thumbs.db
 
 # Development Environment
 .env
+.env.*
+!.env.example
+agent_config.local.json
+agent_config.json
+!/agent/agent_config.json
 .venv/
 .venv*/
 
@@ -67,6 +72,9 @@ docs/*
 !docs/API.md
 !docs/OPERATIONS.md
 !docs/RELIABILITY.md
+!/docs/images/
+/docs/images/*
+!/docs/images/operator-panel.png
 
 # Windows audio driver artifacts
 agent/VBCABLE_Driver_Pack45/

@@ -7,58 +7,61 @@ LOG KONTROL KOMUTLARI (SSH ile Pi'ye bağlandıktan sonra kullan)
 ===============================================================================
 
 # Pi'ye bağlan (şifresiz):
-ssh device-user@192.0.2.24
+ssh "<ssh-user>@<device-host>"
+
+# Kurulum dizinine geçin (varsayılan konum):
+cd "$HOME/announceflow"
 
 # Canlı log takibi (Ctrl+C ile çık):
-tail -f /home/device-user/announceflow/logs/events.jsonl
+tail -f logs/events.jsonl
 
 # Son 20 event:
-tail -20 /home/device-user/announceflow/logs/events.jsonl
+tail -20 logs/events.jsonl
 
 # Tüm logları güzel formatlı göster:
-cat /home/device-user/announceflow/logs/events.jsonl | python3 -m json.tool --compact
+cat logs/events.jsonl | python3 -m json.tool --compact
 
 # Sadece PLAY eventleri:
-grep '"cat": "PLAY"' /home/device-user/announceflow/logs/events.jsonl
+grep '"cat": "PLAY"' logs/events.jsonl
 
 # Sadece ERROR eventleri:
-grep '"cat": "ERROR"' /home/device-user/announceflow/logs/events.jsonl
+grep '"cat": "ERROR"' logs/events.jsonl
 
 # Bugünün logları (tarih formatı: 2026-02-03):
-grep '2026-02-03' /home/device-user/announceflow/logs/events.jsonl
+grep '2026-02-03' logs/events.jsonl
 
 # ===============================================================================
 # GELİŞMİŞ TEŞHİS KOMUTLARI (Bulletproof Diagnosis)
 # ===============================================================================
 
 # 1. PC Sağlık ve Cızırtı Özeti (PC CPU, RAM, Güç Planı ve Jitter):
-grep "stream_sender_health" /home/device-user/announceflow/logs/events.jsonl
+grep "stream_sender_health" logs/events.jsonl
 
 # 2. Saat Kayması ve Veri Kesintisi (Clock Drift & Discontinuity):
-grep -E "stream_clock_resync|stream_input_discontinuity" /home/device-user/announceflow/logs/events.jsonl
+grep -E "stream_clock_resync|stream_input_discontinuity" logs/events.jsonl
 
 # 3. Yayın Sonu Kalite Özeti (Toplam hata sayıları ve başarı oranı):
-grep "stream_session_quality_summary" /home/device-user/announceflow/logs/events.jsonl
+grep "stream_session_quality_summary" logs/events.jsonl
 
 # 4. Örnekleme Hızı Uyumsuzluğu (Hertz Mismatch):
-grep "sample_rate_mismatch" /home/device-user/announceflow/logs/events.jsonl
+grep "sample_rate_mismatch" logs/events.jsonl
 
 # 5. Kullanım ve Başarı İspatı (Success Proof):
 # Zamanlayıcı başarısı, Oynatma denetimi ve Komut işleme hızları
-grep -E "scheduler_task_success|playback_usage_audit|command_execution_audit" /home/device-user/announceflow/logs/events.jsonl
+grep -E "scheduler_task_success|playback_usage_audit|command_execution_audit" logs/events.jsonl
 
 # 6. Günlük DB Sağlık Özeti (Boyut ve işlem hacmi):
-grep "db_daily_health_stats" /home/device-user/announceflow/logs/events.jsonl
+grep "db_daily_health_stats" logs/events.jsonl
 
 # ===============================================================================
 
 # jq olmadan zaman filtresi + özet (Pi'de önerilen):
-python3 /home/device-user/announceflow/scripts/events_query.py \
-  --file /home/device-user/announceflow/logs/events.jsonl \
+python3 scripts/events_query.py \
+  --file logs/events.jsonl \
   --since "2026-03-05T20:30:00" --summary
 
 # Klasik metin logları:
-tail -100 /home/device-user/announceflow/announceflow.log
+tail -100 announceflow.log
 
 # Servis durumu:
 sudo systemctl status announceflow

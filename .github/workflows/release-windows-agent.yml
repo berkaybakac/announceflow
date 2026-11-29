@@ -70,7 +70,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnnounceFlow-${{ github.ref_name }}
+          name: AnnounceFlowAgent-${{ github.ref_name }}
           path: agent/dist/AnnounceFlowAgent.exe
 
       - name: Create Release

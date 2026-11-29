@@ -110,6 +110,15 @@
         {% endif %}
         {% endwith %}
 
+        {% if needs_setup %}
+        <p class="error" role="alert">Yönetici girişi için bu kuruluma özel bir şifre belirlenmelidir.</p>
+        {% endif %}
+        <details{% if needs_setup %} open{% endif %}>
+            <summary>Yönetici şifresi kurulumu</summary>
+            <p>Cihazda servisi durdurun. Kurulum dizininde aşağıdaki komutu panel kullanıcı adınızla çalıştırın ve servisi yeniden başlatın.</p>
+            <code>{{ provision_command }}</code>
+        </details>
+
         <form method="POST">
             <div class="form-group">
                 <label>Kullanıcı Adı</label>

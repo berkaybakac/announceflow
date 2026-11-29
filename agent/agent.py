@@ -40,8 +40,7 @@ from credential_manager import (
 from stream_client import StreamClient
 
 # Configuration
-API_BASE = "http://speaker.example:5001"
-CONFIG_FILE = "agent_config.json"
+CONFIG_FILE = "agent_config.local.json"
 DEFAULT_TIMEOUT = (2, 5)
 LOGIN_TIMEOUT = (2, 10)
 UPLOAD_TIMEOUT = (3, 30)
@@ -210,10 +209,11 @@ _MUTE_ICON_MUTED = _RED
 
 def load_agent_config():
     """Load agent configuration."""
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, "r") as f:
-            return json.load(f)
-    return {"api_base": API_BASE}
+    for path in (CONFIG_FILE, "agent_config.json"):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+    return {}
 
 
 def save_agent_config(config):
@@ -610,7 +610,7 @@ class AnnounceFlowAgent:
 
     def __init__(self):
         self.config = load_agent_config()
-        self.api_base = self.config.get("api_base", API_BASE)
+        self.api_base = self.config.get("api_base") or ""
         self.device_id = _load_or_create_device_id()
         self.device_name = str(self.config.get("device_name", "")).strip() or None
         self.session = None
@@ -648,13 +648,17 @@ class AnnounceFlowAgent:
         session = None
         try:
             session = requests.Session()
-            session.post(
+            response = session.post(
                 f"{self.api_base}/login",
                 data={"username": username, "password": password},
-                allow_redirects=True,
+                allow_redirects=False,
                 timeout=LOGIN_TIMEOUT,
             )
-            if "session" in session.cookies:
+            if (
+                response.status_code == 302
+                and response.headers.get("Location") == "/"
+                and "session" in session.cookies
+            ):
                 with self._session_lock:
                     old_session = self.session
                     self.session = session
@@ -738,7 +742,8 @@ class AnnounceFlowAgent:
         """Scan local network for AnnounceFlow server on given port."""
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
+            # UDP connect selects a local interface without sending a packet.
+            s.connect(("192.0.2.1", 80))
             local_ip = s.getsockname()[0]
             s.close()
         except Exception:
@@ -1167,13 +1172,6 @@ class AgentGUI:
         self.root.geometry("420x540")
         self.root.minsize(400, 500)
 
-        # Set window icon
-        try:
-            ico_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icons", "logo.ico")
-            if os.path.exists(ico_path):
-                self.root.iconbitmap(ico_path)
-        except Exception:
-            pass
         self.root.configure(bg=_BG)
         self.network_worker = NetworkWorker(self.root)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1307,7 +1305,7 @@ class AgentGUI:
 
     def _try_auto_login(self):
         """Attempt auto-login with saved credentials."""
-        if not has_credentials(self.agent.api_base):
+        if not self.agent.api_base or not has_credentials(self.agent.api_base):
             self.show_login_frame()
             return
 
@@ -1323,7 +1321,7 @@ class AgentGUI:
 
         # Logo on auto-login screen
         try:
-            logo_img = get_icon("logo", size=(48, 48))
+            logo_img = get_icon("vol_high", size=(48, 48))
             if logo_img:
                 logo_lbl = tk.Label(loading_frame, image=logo_img, bg=_BG)
                 logo_lbl.image = logo_img
@@ -1385,7 +1383,7 @@ class AgentGUI:
         # Title
         # Logo on login screen
         try:
-            login_logo = get_icon("logo", size=(56, 56))
+            login_logo = get_icon("vol_high", size=(56, 56))
             if login_logo:
                 logo_lbl = tk.Label(frame, image=login_logo, bg=_BG)
                 logo_lbl.image = login_logo
@@ -1410,7 +1408,6 @@ class AgentGUI:
             anchor="w", pady=(10, 0)
         )
         self.username_entry = tk.Entry(form_frame, font=("Segoe UI", 10), width=35)
-        self.username_entry.insert(0, "admin")
         self.username_entry.pack(fill="x", pady=5)
 
         # Password
@@ -1448,6 +1445,8 @@ class AgentGUI:
         self.url_entry.insert(0, self.agent.api_base)
         self.url_entry.pack(fill="x", pady=5)
         self._advanced_visible = False
+        if not self.agent.api_base:
+            self._toggle_advanced()
 
         # Remember Me checkbox
         self.remember_var = tk.BooleanVar(value=True)
@@ -1495,8 +1494,11 @@ class AgentGUI:
             url = self.url_entry.get().strip().rstrip("/")
         else:
             url = str(self.agent.api_base).strip().rstrip("/")
-        if not url:
-            url = str(self.agent.api_base).strip().rstrip("/") or API_BASE
+        if not _host_from_url(url) or urlparse(url).scheme not in {"http", "https"}:
+            self.status_label.config(text="Geçerli bir sunucu adresi girin (http veya https).", fg=_RED)
+            if not self._advanced_visible:
+                self._toggle_advanced()
+            return
         username = self.username_entry.get().strip()
         password = self.password_entry.get()
         remember = self.remember_var.get()
@@ -1660,7 +1662,7 @@ class AgentGUI:
 
         # Logo in header
         try:
-            header_logo = get_icon("logo", size=(24, 24))
+            header_logo = get_icon("vol_high", size=(24, 24))
             if header_logo:
                 hl = tk.Label(header_content, image=header_logo, bg=_BG_HEADER)
                 hl.image = header_logo
@@ -1848,12 +1850,6 @@ class AgentGUI:
         )
         self._status_label.pack()
 
-        tk.Label(
-            status_frame,
-            text="AnnounceFlow tarafından geliştirilmiştir.",
-            font=("Segoe UI", 8), bg=_BG_HEADER, fg=_FG_DIM,
-        ).pack(pady=(0, 2))
-
     # --------------- Actions ---------------
 
     def start_music(self):
@@ -1924,8 +1920,10 @@ class AgentGUI:
 
     def _resolve_stream_host(self) -> str:
         """Extract Pi4 hostname from api_base URL."""
-        parsed = urlparse(self.agent.api_base)
-        return parsed.hostname or "speaker.example"
+        host = _host_from_url(self.agent.api_base)
+        if not host:
+            raise ValueError("Sunucu adresi gerekli. Giriş ekranında adresi ayarlayın.")
+        return host
 
     def start_stream(self):
         """Start live stream to Pi4."""

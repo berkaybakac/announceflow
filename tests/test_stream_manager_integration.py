@@ -13,6 +13,8 @@ def _get_free_udp_port() -> int:
     try:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+    except PermissionError:
+        pytest.skip("Receiver integration requires permission to bind a loopback UDP port")
     finally:
         sock.close()
 

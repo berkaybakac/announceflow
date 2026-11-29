@@ -76,7 +76,7 @@ def test_playlist_and_volume_survive_upgrade(upgraded_db):
     assert playlist["active"] is True
     assert playlist["loop"] is True
     assert playlist["index"] == 0
-    assert playlist["playlist"] == ["/home/device-user/announceflow/media/music/song.mp3"]
+    assert playlist["playlist"] == ["/srv/announceflow/media/music/song.mp3"]
 
     volume = db.get_volume_state()
     assert volume["volume"] == 37

@@ -9,7 +9,7 @@ Features:
 import json
 import os
 import tempfile
-import shutil
+import threading
 import logging
 from typing import Any, Optional
 
@@ -21,11 +21,7 @@ _DOTENV_LOADED = False
 
 # Default values (fallback if key missing)
 DEFAULTS = {
-    "admin_username": "admin",
-    "admin_password": "CHANGEME",
-    "admin_recovery_enabled": True,
-    "admin_recovery_username": "admin",
-    "admin_recovery_password": "CHANGEME",
+    "admin_recovery_enabled": False,
     "database_path": "announceflow.db",
     "media_folder": "media",
     "web_port": 5001,
@@ -44,6 +40,7 @@ DEFAULTS = {
 
 
 class ConfigService:
+    _write_lock = threading.RLock()
     _instance = None
     _config_path = None
     _config = None
@@ -78,6 +75,9 @@ class ConfigService:
             logger.warning(f"Config not found at {self._config_path}, using defaults")
 
         self._apply_env_overrides()
+        # Older installations could set only the password and inherit this account name.
+        if self._config.get("admin_password") and "admin_username" not in self._config:
+            self._config["admin_username"] = "admin"
 
         self._initialized = True
 
@@ -125,9 +125,7 @@ class ConfigService:
 
     def set(self, key: str, value: Any) -> bool:
         """Set config value with atomic write."""
-        self._ensure_loaded()
-        self._config[key] = value
-        return self._save()
+        return self.update_all({key: value})
 
     def get_all(self) -> dict:
         """Get all config values."""
@@ -137,10 +135,14 @@ class ConfigService:
     def update_all(self, config_dict: dict) -> bool:
         """Update multiple config values at once with atomic write."""
         self._ensure_loaded()
-        self._config.update(config_dict)
-        return self._save()
+        with self._write_lock:
+            updated = {**self._config, **config_dict}
+            if not self._save(updated):
+                return False
+            self._config = updated
+            return True
 
-    def _save(self) -> bool:
+    def _save(self, updated: dict) -> bool:
         """Atomic write: write to temp file, then rename."""
         if not self._config_path:
             return False
@@ -152,10 +154,10 @@ class ConfigService:
             fd, temp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
 
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self._config, f, indent=4, ensure_ascii=False)
+                json.dump(updated, f, indent=4, ensure_ascii=False)
 
             # Atomic rename (POSIX) or replace (Windows)
-            shutil.move(temp_path, self._config_path)
+            os.replace(temp_path, self._config_path)
             logger.info(f"Config saved to {self._config_path}")
             return True
 

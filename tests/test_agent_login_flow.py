@@ -306,3 +306,31 @@ def test_login_empty_url_falls_back_to_current_api_base(monkeypatch):
     gui.do_login()
 
     assert gui.agent.api_base == "http://speaker.example:5001"
+
+
+def test_first_login_requires_server_address():
+    gui = _make_gui(_import_agent())
+    gui.url_entry.get.return_value = ""
+    gui.agent.api_base = ""
+    gui.do_login()
+    gui.agent.login.assert_not_called()
+    assert "sunucu adresi" in gui.status_label.config.call_args.kwargs["text"]
+    assert gui._advanced_visible
+
+
+@pytest.mark.parametrize("status,location,expected", [
+    (200, "", False),
+    (302, "/change-password", False),
+    (302, "/", True),
+])
+def test_agent_opens_session_only_after_admin_login(monkeypatch, status, location, expected):
+    agent_mod = _import_agent()
+    agent = agent_mod.AnnounceFlowAgent()
+    agent.api_base = "http://speaker.example:5001"
+    http = MagicMock()
+    http.post.return_value.status_code = status
+    http.post.return_value.headers = {"Location": location}
+    http.cookies = {"session": "test-cookie"}
+    monkeypatch.setattr(agent_mod.requests, "Session", lambda: http)
+    assert agent.login("operator", "test-input")["success"] is expected
+    assert (agent.session is http) is expected
