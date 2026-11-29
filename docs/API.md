@@ -2,7 +2,7 @@
 
 The Pi serves the panel and the Flask blueprint paths below on the same origin. `GET /api/health` is public so the agent can identify an installation before login. Its identity response can expose a configured site label, device name or hostname. Keep the endpoint on the trusted installation network and configure a neutral site label. All other API endpoints and the agent download require a signed panel session. Protected requests redirect to login if unauthenticated, or to the password-change page when the session requires it.
 
-`POST /login` accepts form fields `username` and `password`. A successful admin login redirects to `/`. A separately provisioned recovery login redirects to `/change-password` and grants access only to password change and logout among the protected operations. Failed login renders the login page with HTTP 200. An unprovisioned panel shows the shell setup command. Recovery is disabled by default. Upgrading expires previously signed sessions. [Provisioning and rollback](OPERATIONS.md#configuration-and-access)
+`POST /login` accepts form fields `username` and `password`. A successful admin login redirects to `/`. A separately provisioned recovery login redirects to `/change-password` and grants access only to password change and logout among the protected operations. Failed login renders the login page with HTTP 200. The panel requires installation-specific credentials and displays the local provisioning command until they are set. Recovery is disabled by default. The change to per-installation credentials invalidates sessions issued under the previous policy, including saved agent sessions. [Provisioning and rollback](OPERATIONS.md#configuration-and-access)
 
 Playback and batch actions that take a body use JSON. Schedule creation and settings take form fields and usually redirect back to a panel page. Upload uses multipart form data. Braces in paths stand for integer IDs.
 
@@ -75,4 +75,4 @@ One sender owns a live session. After the first accepted heartbeat, 15 seconds o
 | POST | `/api/settings/working-hours` | Save `working_hours_start` and `working_hours_end` (HH:MM). Include the `working_hours_enabled` checkbox to enable. |
 | GET | `/api/prayer-times/districts` | Look up districts for the `city` query parameter. An empty city returns an empty list. |
 | POST | `/api/settings/prayer-times` | Save `prayer_times_city` and `prayer_times_district`. Include `prayer_times_enabled` to enable. A selected city requires a district. |
-| GET | `/downloads/agent/latest` | Downloads the staged `AnnounceFlowAgent.exe`. If no installer is staged, redirects to Settings. |
+| GET | `/downloads/agent/latest` | Downloads `agent/releases/AnnounceFlowAgent.exe` as an attachment. If the executable is absent, redirects to Settings. |
