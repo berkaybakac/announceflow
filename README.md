@@ -1,6 +1,6 @@
 # AnnounceFlow
 
-On 6 October 2026, the deployment record listed four customer locations for AnnounceFlow, the in-store audio system I built so retail staff could run music and announcements locally.
+AnnounceFlow is the in-store audio system I built so retail stores can run music and announcements locally. By 6 October 2026, retail staff at four locations used it.
 
 Staff manage playlists and schedule announcements in a browser. Each store’s Raspberry Pi handles opening hours, prayer-time silences and playback even when the Windows PC is offline. For live audio, a Windows agent sends the PC’s sound straight to the store speakers without saving a recording on the Pi.
 
