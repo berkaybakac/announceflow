@@ -1,382 +1,132 @@
-# Deployment and Operations
+# Deployment and operations
 
-## Development
+For a local development environment, follow the [Python 3.11 quick start](../README.md#quick-start). On a Pi, install `ffmpeg`, `mpg123` and `alsa-utils`. Tk is used by the Windows desktop agent.
 
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python main.py
-```
+## Deploy to a Raspberry Pi
 
-## Production (Raspberry Pi)
+Run [deploy.sh](../deploy.sh) from the repository root. Export `PI_HOST` as the installation’s hostname and `PI_USER` as its SSH account. Choose one profile for the target.
 
-```bash
-# Standard deploy (dev/test)
-./deploy.sh speaker.example
+| Profile | Use | Command |
+| --- | --- | --- |
+| `standard` (default) | Development and staging | `./deploy.sh "$PI_HOST"` |
+| `field-update` | Update an installed site and preserve its content | `DEPLOY_PROFILE=field-update ./deploy.sh "$PI_HOST"` |
+| `clean-delivery` | Prepare hardware for a handoff that calls for erasing content | `DEPLOY_PROFILE=clean-delivery ./deploy.sh "$PI_HOST"` |
 
-# Field update deploy (preserve customer content)
-DEPLOY_PROFILE=field-update ./deploy.sh speaker.example
+All profiles exclude `.env`, `config.json`, logs and database files matching `*.db` from rsync. **Field updates** also exclude media, runtime state, prayer and district caches and SQLite sidecars. Once the service starts it can migrate the database and backfill missing media durations. **Clean delivery deletes** the contents of the target’s media, logs and runtime directories and its top-level `*.db` files. Existing configuration and credentials survive that content wipe. [Profile tests](../tests/test_deploy_profiles.py) · [Database upgrade fixtures](../tests/test_db_upgrade_from_old_versions.py)
 
-# Customer delivery deploy (clean content)
-DEPLOY_PROFILE=clean-delivery ./deploy.sh speaker.example
-```
+The script multiplexes SSH connections, syncs from the working directory and separately transfers a release stamp and service file. The stamp records the commit, nearest tag, branch and UTC deploy time. The script provisions a Flask session secret in `.env` if the entry is absent and sets file mode 600. It installs Pi-filtered Python requirements and configures persistent journald with `SystemMaxUse=200M` if the configuration marker is absent.
 
-### Deploy Profiles
+Standard and clean deployments install OS audio packages and install and enable the systemd unit by default. The unit runs the service under the deployment account with audio group access, control-group cleanup and `Restart=always` after ten seconds. A field update skips OS package and unit installation by default. It sends SIGTERM to the matching application process, if present, and relies on the existing supervisor to restart it. To install a revised unit during a field update, set `DEPLOY_INSTALL_SYSTEMD_SERVICE=1`. The separate package switch is `DEPLOY_INSTALL_SYSTEM_DEPS=1`.
 
-- `standard`: routine deploy for development and regression validation.
-- `field-update`: live-site update. Preserves target `media/`, `logs/`,
-  `runtime/`, `config.json`, `.env`, and local database files.
-- `clean-delivery`: handoff-only deploy. Clears existing `media/`, `logs/`, `runtime/`, and local `*.db` files on target before first customer upload.
+**Verify the running installation.** The deploy probe tries `/api/health` up to 15 times, waiting two seconds between attempts. HTTP 200 with `status=ok` passes. Check the printed player backend and `scheduler.running` separately, then check audible output at the intended jack. The probe reads `web_port` in `config.json`, defaulting to 5001. When using the deployment probe, set `web_port` in `config.json` to match any `ANNOUNCEFLOW_WEB_PORT` override.
 
-### Deploy Pipeline Details
+## Windows release and distribution
 
-The `deploy.sh` script handles end-to-end deployment:
+1. Commit and test the release revision. A push to `main` builds the Windows EXE and runs its packaged self-test. A `v*` tag builds and self-tests a version-stamped EXE and attaches it to a GitHub Release. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Release workflow](../.github/workflows/release-windows-agent.yml)
+2. From the approved server checkout, stage the tagged Windows agent as `agent/releases/AnnounceFlowAgent.exe`. The staged installer’s filename changes with this release. An older staged file will leave Settings showing the download as unavailable. Use `field-update` for an installed site.
+3. Sign in to `http://<device-host>:5001` (or the configured port), open Settings and verify the agent download. The panel serves the staged Windows agent.
+4. On first connection, enter the full installation URL, for example `http://speaker.example:5001`. The agent reads existing `agent_config.json` settings and saves changes to `agent_config.local.json` in its working directory. LAN discovery can find a candidate when hostname resolution fails and checks the expected installation identity when known. Remembered credentials use the OS keyring when available and can fall back to local JSON. Closing the desktop window stops its sender and exits.
 
-1. Rsync project files to Pi (excludes `.git`, `venv`, `.env`, `config.json`, logs, databases).
-2. (`field-update` only) Skip target customer content and runtime state during
-   sync.
-3. (clean-delivery only) Sanitize media/logs/runtime directories.
-4. Upload release stamp (commit hash, ref, branch, UTC deploy timestamp).
-5. Generate Flask secret key if missing, protect `.env` permissions.
-6. Install system dependencies (`mpg123`, `ffmpeg`, `alsa-utils`); enable persistent
-   journald capped at 200MB.
-7. Install Python dependencies (filters out desktop-only packages for Pi).
-8. Create and enable systemd service with auto-restart policy.
-9. Post-deploy health check: retries `/api/health` up to 15 times (2s intervals), validates player backend and scheduler state.
+## Configuration and access
 
-SSH multiplexing is used to avoid repeated password prompts.
+The panel uses one configured admin identity. Protected routes use a signed session. Use the installation’s trusted LAN or private network to reach it. The unauthenticated health response can expose the site label, device name or hostname. Configure a neutral site label and keep the endpoint on the trusted installation network. The application can generate a session key when one is absent. Use private local `config.json` and `.env` files for installation settings.
 
-## Hostname Standard (Single Branch = Single Pi)
+| Setting | Effect |
+| --- | --- |
+| `FLASK_SECRET_KEY` | Session signing key |
+| `ANNOUNCEFLOW_WEB_PORT` | Serve on this port. If the requested port is busy, startup tries 5001 when available. |
+| `ANNOUNCEFLOW_MEDIA_FOLDER` | Override the media directory |
+| `ANNOUNCEFLOW_SCHEDULER_INTERVAL_SECONDS` | Override the scheduler tick interval |
+| `ANNOUNCEFLOW_ALSA_DEVICE`, `ANNOUNCEFLOW_ALSA_CARD` | Prefer a device for playback or a card for playback and mixer control |
+| `ANNOUNCEFLOW_LOG_DIR` | Directory for event and receiver output |
+| `ANNOUNCEFLOW_APP_LOG_FILE` | Path to the application log, default `announceflow.log` |
 
-- Primary endpoint for panel and agent: `http://speaker.example:5001`
-- Hostname-first is the default operational model.
-- If hostname resolution fails on-site, use router/ARP-discovered Pi IP as temporary fallback.
-
-## Windows Agent Distribution Flow
-
-1. Put the latest EXE at `agent/releases/AnnounceFlowAgent.exe`.
-2. After deployment, technical staff downloads EXE from panel (`/downloads/agent/latest`).
-3. First Windows login should use `http://speaker.example:5001`.
-
-## Admin Password Recovery
-
-The web panel has a field emergency recovery flow for authorized support staff.
-The recovery credential is distributed separately through private device notes,
-not in this public repository.
-Credential details are kept in the local-only, gitignored file:
-`docs/DEVICE_NOTES.md`.
-
-There is no visible "forgot password" button. Field recovery is handled through
-the normal login form:
-
-1. Open the web panel login page.
-2. Enter the field recovery credential shared with authorized support staff.
-3. The panel resets the admin credential to the emergency credential.
-4. The panel redirects to the password change page.
-5. Set a new customer password before using any protected panel page.
-
-This is a LAN support shortcut, not a second factor. Keep remote access limited
-to trusted networks or Tailscale, and change the password immediately after
-recovery.
-
-If the panel is unavailable, recover access from the server shell or SSH
-account:
+**Provision the panel before first use.** In the installation directory, run the following command as the service account, substituting the intended panel username. It prompts twice, creates a missing `config.json`, and atomically writes a salted password hash. On an installed service, stop AnnounceFlow before editing the configuration so a running writer cannot overwrite it. Restart the service and verify login from a new browser session.
 
 ```bash
-ssh device-user@speaker.example
-cd /home/device-user/announceflow
-python3 scripts/reset_admin_password.py --username admin
-sudo systemctl restart announceflow
+sudo systemctl stop announceflow
+python3 scripts/reset_admin_password.py --username '<panel-user>'
+sudo systemctl start announceflow
 ```
 
-For emergency field recovery to the original handoff credential:
+Alternatively, set `ANNOUNCEFLOW_ADMIN_USERNAME` and `ANNOUNCEFLOW_ADMIN_PASSWORD` privately in the service environment or local `.env`. The legacy names are `ADMIN_USERNAME` and `ADMIN_PASSWORD`. These override the corresponding config values at startup. Sites using a password override must change that override to make a password change survive a restart.
+
+**Field upgrades.** Playback, scheduling and the health check can start before panel provisioning. An upgrade expires existing panel and agent sessions. Sign in again with the site's current credentials. Existing installation-specific plaintext passwords and Werkzeug hashes remain valid, including older password-only configurations that inherited the admin account name. The service refuses empty passwords, the retired shared password and the retired sample password. Missing or recognized retired credentials produce a warning and shell instructions on the login page. A salted hash of a retired password can only be recognized when someone tries that password. Use the provisioning command above. The panel cannot claim an unprovisioned installation remotely.
+
+**Optional panel recovery.** Recovery defaults to disabled. To enable it, stop the service, run the following command with a separate recovery identity and password, then restart. The command sets `admin_recovery_enabled` and writes `admin_recovery_username` and a salted `admin_recovery_password` hash to the local config. To disable recovery, set `admin_recovery_enabled` to `false` and restart.
 
 ```bash
-python3 scripts/reset_admin_password.py --username admin
-sudo systemctl restart announceflow
+python3 scripts/reset_admin_password.py --recovery --username '<recovery-user>'
 ```
 
-After login, change the password again from the Settings page. If `.env` or the
-service environment defines `ANNOUNCEFLOW_ADMIN_USERNAME`,
-`ANNOUNCEFLOW_ADMIN_PASSWORD`, `ADMIN_USERNAME`, or `ADMIN_PASSWORD`, update or
-remove that override too; environment values replace `config.json` on restart.
+Recovery uses the normal login form. It opens a restricted session that can change the admin password. The admin username and password stay in effect until the new password is saved. A recovery password matching the current admin password cannot open a recovery session.
 
-## Release Workflow
+**Rollback on an installed device.** Before starting an older binary, provision an installation-specific admin password, explicitly set `admin_recovery_enabled` to `false` in the retained config, and rotate the effective Flask signing key. Older versions supply their own defaults for missing keys and can accept old session cookies again. The previous panel understands the provisioned Werkzeug hash. Restore the installer expected by the previous download route if that release must serve downloads. A downgraded Windows agent reads its older settings file and may need the installation URL entered again.
 
-1. Build/update `AnnounceFlowAgent.exe`.
-2. Place EXE under `agent/releases/AnnounceFlowAgent.exe`.
-3. Run standard deploy (`./deploy.sh speaker.example`).
-4. Run test gate (`python -m pytest -q`).
-5. Validate panel health and agent download path.
-6. Commit, tag, release notes.
+## Read a field dump
 
-## Analyzing a Pulled Field Dump
-
-Pull logs and a consistent DB snapshot from a device (read-only; config.json
-and .env are not copied):
+From the repository root, export `PI_USER` as the device SSH account and collect a private support snapshot. The collector reads the live database through SQLite’s backup API, creates a temporary backup on the Pi, transfers it and deletes the temporary copy after a successful transfer. It copies logs and the release stamp and excludes `config.json` and `.env`. Keep raw dumps private. Device names, network identifiers, media names and operator activity can appear in both logs and the database.
 
 ```bash
-scripts/pull_dump.sh <host> ~/announceflow-dumps
+scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"
 ```
 
-Usage report (active days, stream hours and quality, music, announcements,
-panel logins) for one or more dumps; works on pre-v2.4.0 devices too:
+Set `DUMP_DIR` to the directory printed by the collector. Set `MINUTES` for the diagnostic lookback and `INCIDENT_UTC` for the event of interest. Run from the repository root.
 
 ```bash
-python3 scripts/usage_report.py --dir ~/announceflow-dumps/<host>-<date> \
-  [--dir ...] [--since 2026-07-01] [--json report.json]
+python3 scripts/usage_report.py --dir "$DUMP_DIR"
+python3 diagnose.py "$MINUTES" --dir "$DUMP_DIR"
+python3 scripts/incident_report.py --around "$INCIDENT_UTC" --window-minutes 15 \
+  --events-file "$DUMP_DIR/logs/events.jsonl" --app-log "$DUMP_DIR/announceflow.log" \
+  --db "$DUMP_DIR/announceflow.db"
 ```
 
-Then, from inside the dump directory:
+- The usage report accepts repeated `--dir` arguments and local date bounds `--since` and `--until`. It reports playback and stream usage from available sources, including older dumps. It surfaces slow scheduler ticks, cut-short announcements, unexpected music resumes and HDMI selection when the corresponding evidence exists.
+- Diagnostics use a positional lookback in minutes (default 60, relative to the time of analysis). Choose a lookback that reaches the dump. Use `--file PATH` for relocated events. The authenticated `/api/diagnose` uses the default event path. Unsupported metrics identify missing source events.
+- The incident timeline joins structured events, application log entries and SQLite usage sessions around a timestamp. It and the diagnostic reader include rotated log backups. Use the timeline to relate a sender disconnect to what the scheduler and player did next.
 
-```bash
-python3 /path/to/repo/diagnose.py 100000 --dir .          # health scoreboard
-python3 /path/to/repo/scripts/incident_report.py \
-  --around "2026-08-20T12:43:35" --window-minutes 15      # merged timeline
-```
+## Validate receiver recovery
 
-`incident_report.py` merges events.jsonl, announceflow.log, and
-usage_sessions into one chronological view around a timestamp. Both tools
-read rotated log backups (`.1`, `.2`, ...) automatically.
-
-## XRUN Auto-Restart Validation (Staging/Pi)
-
-### 288s Restart Isolation (Root Cause First)
-
-Use this before any broad code change when you observe periodic receiver
-restarts around ~288 seconds.
-
-Goal:
-- determine whether restarts are caused by stream logic, heartbeat/control path,
-  xrun policy, or external/runtime process behavior.
-- avoid large refactors until root cause is proven.
-
-Minimum evidence set (same time window):
-- `logs/events.jsonl` (Pi)
-- `logs/stream_receiver_ffmpeg.log` (Pi)
-- `%LOCALAPPDATA%\\AnnounceFlow\\logs\\agent_stream.log` + `stream_attempt_*.json` (Windows)
-
-Run matrix (at least 20 minutes each):
-1. Scenario A: stream only (no announcement, no policy boundary).
-2. Scenario B: stream + announcement interruption.
-3. Scenario C: stream + working-hours or prayer boundary.
-
-Quick collection commands:
+On a staging Pi run `scripts/preflight_pi_receiver.sh` from the project root. It checks FFmpeg, ALSA output support, available cards and receiver startup. On Windows run `scripts\preflight_windows_audio.cmd`. Capture the UTC start **before** exercising the stream. For periodic restarts, run comparable windows with a stream alone, with an announcement interruption and across a working-hours or prayer boundary. Include at least 20 minutes per scenario when investigating a roughly five-minute recurrence.
 
 ```bash
 TS_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "$TS_UTC"
+# Exercise the scenarios, then read their telemetry.
+python3 scripts/events_query.py --file logs/events.jsonl --since "$TS_UTC" --summary
+python3 scripts/stream_telemetry_report.py --file logs/events.jsonl --since "$TS_UTC" --compact
 ```
+
+Use `scripts\collect_windows_agent_logs.ps1 -LastMinutes 180` on the sender. Attempt reports live in `%LOCALAPPDATA%\AnnounceFlow\logs\stream_attempts`. The collector copies rotated agent logs and attempts to export Windows power events from the past seven days by default. If Windows cannot provide them, the bundle records the collection error.
+
+Compare events for the same session. `stream_heartbeat_expired` and `stream_agent_heartbeat_returned` report the heartbeat gap and time offline. `stream_desired_command_expired` identifies an unfulfilled panel command. Compare receiver stop reasons, exit classification, and restart events before attributing a restart. The sender liveness and command windows are in the [stream API](API.md#live-stream).
+
+| Staging case | Procedure and expected evidence |
+| --- | --- |
+| Observation only | Leave `ANNOUNCEFLOW_XRUN_AUTO_RECOVERY_DRY_RUN=true` (default). With a live session and matching correlation ID, let the monitor observe a baseline in `logs/receiver_xrun_status.json`. Increase `alsa_xrun` by the threshold within the tracking window. Expect `stream_xrun_auto_restart_dry_run` with no receiver restart. |
+| Real restart | Set dry-run to `false` on staging. Establish the counter baseline, then increase it by at least `ANNOUNCEFLOW_XRUN_RESTART_THRESHOLD` (default 100) within `ANNOUNCEFLOW_XRUN_RESTART_WINDOW_SECONDS` (default 300). Success emits `stream_xrun_auto_restart`. |
+| Repeated increases | A successful restart resets tracking and starts a 60-second cooldown. Establish a new baseline and qualifying increase. A cooldown skip consumes no budget. After cooldown a fresh qualifying increase still requires budget, capped at three successful restarts per rolling hour. |
+| Concurrent stop | The [restart race test](../tests/test_xrun_auto_restart.py) places a stop between the decision and execution. It checks the aborted outcome and that the receiver stays stopped. Use this deterministic test for that ordering. |
+
+Restart telemetry includes correlation ID, window and total counts, peaks, threshold, reason, stream state, dry-run mode and restarts this hour. The event suffix distinguishes `aborted`, `failed`, `skipped_cooldown` and `skipped_throttled` from success.
+
+## Compare receiver priority on hardware
+
+The receiver requests a **−10 niceness adjustment** by default. Use `ANNOUNCEFLOW_STREAM_RECEIVER_NICE=0` for a baseline. The generated unit grants `CAP_SYS_NICE`. An older installed unit may need a field update with `DEPLOY_INSTALL_SYSTEMD_SERVICE=1`. A failed priority request logs `stream_receiver_priority_failed` and the receiver continues.
+
+1. Check service health and one stream start/stop. With the boost enabled, look for `stream_receiver_priority_applied`.
+2. Compare the interval between FFmpeg’s first input and output log markers across several comparable starts. Measure audible startup and the interruption for an announcement separately on the target hardware.
+3. On the same device, compare underruns per streaming hour under similar load, with periodic announcements and ordinary panel activity. Count `SLOW_REQUEST` in `announceflow.log` and its rotations over the same time window. Ripgrep (`rg`) is optional and must be installed separately. Check the installed FFmpeg ALSA output device’s supported options before proposing a buffer change.
+4. Extend the observation window if the comparison is ambiguous. Use the [session-specific runbook](#investigate-session-specific-xruns) for early or sustained xruns.
 
 ```bash
-python3 scripts/events_query.py \
-  --file logs/events.jsonl \
-  --since "$TS_UTC" \
-  --summary
-
-python3 scripts/stream_telemetry_report.py \
-  --file logs/events.jsonl \
-  --since "$TS_UTC" \
-  --compact \
-  --limit 400
-
-rg -n "stream_receiver_summary|stream_receiver_exit_nonzero|stream_receiver_exit_controlled|stream_receiver_stop_reason|stream_heartbeat_expired|stream_desired_command_expired|stream_xrun_auto_restart|stream_takeover_start|stream_takeover_complete" logs/events.jsonl -S
-
-rg -n "ALSA buffer xrun|Circular buffer overrun|Last message repeated|Exiting normally|Immediate exit requested" logs/stream_receiver_ffmpeg.log -S
+python3 diagnose.py "$MINUTES" --file logs/events.jsonl
+python3 scripts/stream_telemetry_report.py --file logs/events.jsonl --since "$TS_UTC" --compact
 ```
 
-```powershell
-scripts\preflight_windows_audio.cmd
-scripts\collect_windows_agent_logs.ps1 -LastMinutes 180
-```
+## Investigate session-specific xruns
 
-The bundle includes rotated agent logs and `power_events.csv` (last 7 days
-of Windows sleep/wake events; `-PowerEventDays` to change). On the Pi side,
-`stream_heartbeat_expired` (`elapsed_s`) and `stream_agent_heartbeat_returned`
-(`offline_after_expiry_s`) show when the sender vanished and for how long.
+For early or sustained xruns, collect sender and receiver evidence for the same session. Record session duration, counts and burst timing alongside sender and receiver telemetry before assigning a cause.
 
-Pattern triage:
-1. `stream_xrun_auto_restart` near restart time:
-   xrun policy is actively restarting.
-2. `stream_heartbeat_expired` near restart time:
-   heartbeat flow gap (agent/UI/network cadence).
-3. `stream_desired_command_expired` or repeated desired-state updates:
-   panel-agent command reconciliation issue.
-4. Internal `stream_receiver_stop_reason` without explicit operator action:
-   stream lifecycle path is triggering stop/start.
-5. Nonzero ffmpeg exits without upstream stop reason:
-   receiver/runtime/ALSA path issue.
-
-Order of action:
-1. prove root cause with matrix + synchronized logs.
-2. if still ambiguous, add targeted telemetry (caller/context/correlation on stop/start).
-3. apply one focused fix.
-4. retest.
-
-Expected event names:
-
-- `stream_xrun_auto_restart_dry_run` (default mode, no real restart)
-- `stream_xrun_auto_restart` (success only)
-- `stream_xrun_auto_restart_aborted`
-- `stream_xrun_auto_restart_skipped_cooldown`
-- `stream_xrun_auto_restart_skipped_throttled`
-- `stream_xrun_auto_restart_failed`
-- `stream_sender_running_changed`
-
-Expected payload keys (`stream_xrun_auto_restart*` events):
-
-- `correlation_id`, `xruns_in_window`, `total_xruns`
-- `restarts_this_hour`, `state`, `active`, `reason`
-- `dry_run`, `threshold`, `window_seconds`
-- `udp_overrun_total`, `xrun_status_age_seconds`
-- `xrun_peak_1s`, `xrun_peak_60s`, `xrun_max_consecutive`, `xrun_current_consecutive`
-
-XRUN runtime tuning (.env / environment):
-
-- `ANNOUNCEFLOW_XRUN_AUTO_RECOVERY_DRY_RUN=true` (default)
-- `ANNOUNCEFLOW_XRUN_RESTART_THRESHOLD=100` (default)
-- `ANNOUNCEFLOW_XRUN_RESTART_WINDOW_SECONDS=300` (default)
-
-Manual race scenario (critical):
-
-1. Keep stream state `live`.
-2. Increase `logs/receiver_xrun_status.json` `alsa_xrun` to cross threshold for active `correlation_id`.
-3. Immediately trigger stream stop from panel/API.
-4. Verify no false success:
-   - terminal event should be `...aborted` or `...failed`
-   - no `stream_xrun_auto_restart` for that intent
-   - stream stays stopped (no unintended restart).
-
-Manual cooldown scenario:
-
-1. Trigger one successful auto-restart (`stream_xrun_auto_restart`).
-2. Within 60 seconds, increase `alsa_xrun` above threshold again for the same active `correlation_id`.
-3. Verify `stream_xrun_auto_restart_skipped_cooldown` is logged and no new restart occurs.
-4. After 60 seconds, repeat threshold crossing and verify restart is allowed again.
-
-Dry-run scenario (default safe mode):
-
-1. Keep `ANNOUNCEFLOW_XRUN_AUTO_RECOVERY_DRY_RUN=true`.
-2. Cross XRUN threshold for active `correlation_id`.
-3. Verify `stream_xrun_auto_restart_dry_run` is logged.
-4. Verify receiver process is not restarted (no stop/start cycle).
-
-## Common XRUN Validation — Staged Priority/Buffer Test
-
-Validates the fix for the *common* xrun pattern (moderate xrun count over long
-sessions, `speed=` stays ~1.0000 — scheduling/jitter, not clock drift).
-Does NOT apply to the rare throughput-drift sessions (huge burst, xrun starts
-within ~1s of stream start, `speed` measurably <1.0 for the whole session) —
-that stays a separate, open problem. See `docs/backlog.md` P0.
-
-Candidates, in test order (cheapest/most-targeted first):
-
-1. **Receiver niceness boost** (Pi-side, opt-in): `ANNOUNCEFLOW_STREAM_RECEIVER_NICE=-10`
-   in `.env`. Requires `AmbientCapabilities=CAP_SYS_NICE` in the installed
-   systemd unit — a normal `field-update` deploy does NOT reinstall the unit
-   file by default; use `DEPLOY_INSTALL_SYSTEMD_SERVICE=1` (or `standard`
-   profile) at least once for this to take effect.
-2. **ALSA buffer/period widening** (Pi-side, no code change): via
-   `ANNOUNCEFLOW_STREAM_FFMPEG_ARGS="-buffer_size 500000 -period_size 125000"`
-   — test only if (1) alone isn't enough.
-
-Stop as soon as a stage fails to reproduce the problem cleanly enough to
-compare — don't jump straight to a long soak for every candidate.
-
-### Stage 0 — Smoke (minutes, not hours)
-
-1. Set `ANNOUNCEFLOW_STREAM_RECEIVER_NICE=-10`, restart service.
-2. Confirm `stream_receiver_priority_applied` in `logs/events.jsonl` (not
-   `..._failed` — if it fails, `AmbientCapabilities` likely isn't installed;
-   fix the unit before continuing).
-3. Confirm the service is otherwise healthy (`systemctl status`, one clean
-   stream start/stop).
-
-### Stage 1 — Latency check (single run, deterministic)
-
-Measure `first_output_at - first_input_at` from `stream_receiver_summary`
-(baseline vs candidate) and the existing announcement-interruption timing
-check. This does not need repetition — it's not session-dependent noise.
-Reject the candidate here if latency regresses noticeably; no need to spend
-soak-test time on a candidate that already fails this.
-
-### Stage 2 — Realistic few-hour comparison
-
-Run each surviving candidate for a few hours under realistic load (continuous
-stream + periodic announcement interruption + normal panel use), sequentially
-on the same device (baseline → candidate A → candidate B). Pull comparable
-windows with:
-
-```bash
-python3 diagnose.py --file logs/events.jsonl --minutes <window>
-python3 scripts/stream_telemetry_report.py --file logs/events.jsonl --since <ts> --compact
-```
-
-Compare: xrun/hour, `SLOW_REQUEST` rate (web_panel — priority change must not
-starve it), and flag/exclude any session matching the rare-drift signature
-(see above) so it doesn't skew the comparison.
-
-If a few hours already shows a clear, consistent improvement (or a clear
-non-improvement), that's enough to decide — don't default to 24-48h.
-
-### Stage 3 — Soak (only for the promising candidate)
-
-Only if Stage 2 is ambiguous (small sample, inconsistent) or borderline: extend
-that one candidate to a longer window (at least a full business day) before
-committing. Don't soak-test a candidate that already failed Stage 1 or showed
-no effect in Stage 2.
-
-### Result (2026-09-08) — closed
-
-Receiver niceness boost confirmed: Stage 0/1 passed, Stage 2 sessions with
-the common (jitter, not drift) signature all landed well under the <5/hour
-target once distinguished from the separate chronic/drift pattern (see
-`docs/backlog.md`). Buffer/period widening was never needed.
-
-**Rollout:** on by default (`_DEFAULT_RECEIVER_NICE = -10` in
-`_stream_receiver.py`), documented in `.env.example`. Set
-`ANNOUNCEFLOW_STREAM_RECEIVER_NICE=0` to opt out. No per-device `.env`
-edit needed — this is the actual source of truth now.
-
-## Chronic/Session-Specific XRUN — Next Occurrence Runbook
-
-**Status:** open, root cause unknown. Separate from the common-xrun fix
-above (that one's done). See `docs/backlog.md` for full investigation
-history — this section is only "what to do when it happens again."
-
-**How to recognize it (vs. normal/common xrun):**
-
-```bash
-grep -a -A2 "correlation_id=<the session>" logs/stream_receiver_ffmpeg.log | grep -E "ALSA buffer xrun|repeated"
-```
-
-If the first xrun appears within ~30s of session start AND xrun count in
-`stream_receiver_summary` is more than a handful (dozens+) for that
-session, it's this pattern, not a random blip.
-
-**Data to pull the moment you notice it (or right after, while logs are
-still fresh):**
-
-1. `grep -a stream_sender_health logs/events.jsonl | grep <correlation_id>`
-   — first ~60s now log every heartbeat (~4.5s resolution). Look at the
-   CPU/mem/wifi trend right at session start.
-2. Raw `logs/stream_receiver_ffmpeg.log` for that session — as of
-   2026-09-10 ffmpeg no longer collapses repeats (`-loglevel repeat+info`),
-   so every xrun has its own real timestamp. Check: constant low-rate drip,
-   or a dense early burst, or something else. This is the one thing we
-   couldn't see before and specifically added telemetry for.
-3. `owner_device_id` / PC identity for that session (`stream_start_api_request`
-   in events.jsonl) — confirm which physical PC, for pattern-matching
-   against past occurrences.
-
-**What's already ruled out (don't re-litigate without new evidence):**
-sample-rate/clock drift as sole cause (speed= stays ~1x), fixed/broken
-device (same PC produced both clean and chronic sessions), the existing
-`stream_xrun_auto_restart` safety net (threshold=100/300s never trips for
-this pattern — don't lower it blindly, within-burst density still unknown
-until data from point 2 above accumulates).
-
-**Record the findings back in `docs/backlog.md`'s chronic-xrun entry** —
-current status, not a new dated diary entry.
-
+1. Set `CID` to the session correlation ID. Run `python3 scripts/events_query.py --event stream_sender_health --contains "$CID"`. For that correlation ID, the first health-bearing heartbeat from the active owner starts a 60-second window. The service logs each health-bearing heartbeat from that owner during the window. Compare CPU, memory and Wi-Fi readings with the onset of xruns.
+2. Inspect the **whole interval** between the receiver start and summary markers for that ID in `logs/stream_receiver_ffmpeg.log`, including rotations. FFmpeg uses `repeat+info` so repeated messages retain individual timestamps. Record whether errors arrived in bursts or persisted throughout the session.
+3. The direct-start event `stream_start_api_request` records `device_id` and `device_name`. Match the sender and its Windows attempt report privately. Compare a clean and an affected session under similar conditions and record dated findings in the private field incident record.
