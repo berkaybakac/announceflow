@@ -2,7 +2,7 @@
 
 AnnounceFlow is the in-store audio system I built so retail stores can run music and announcements locally. Its 6 October 2026 deployment record listed four locations.
 
-Staff manage playlists and schedule announcements in a browser. Each store’s Raspberry Pi handles opening hours, prayer-time silences and playback with saved audio and schedules, even when the Windows PC is offline. For live audio, a Windows agent sends the PC’s sound straight to the store speakers without saving a recording on the Pi.
+Staff manage playlists and schedule announcements in a browser. Each store’s Raspberry Pi handles opening hours, prayer-time silences and playback with saved audio and schedules, even when the Windows PC is offline. For live audio, the Windows agent streams the PC’s sound to the store’s Raspberry Pi, which plays it through the same speakers.
 
 From the first documented customer use in January 2026, I owned the software, deployment and field support. Device telemetry helped me diagnose interruptions, and remote updates preserved each store’s music and schedules.
 
@@ -10,10 +10,10 @@ From the first documented customer use in January 2026, I owned the software, de
 
 | What ran in stores | What the records show |
 | --- | --- |
-| Live audio | I reconstructed **656.5 streaming hours across 682 sessions** from one returned pilot’s application log for 13 March to 24 August 2026. |
 | Playlists | Two sites logged **2,719 playlist track starts**, through 6 October and the morning of 28 November 2026, respectively. |
 | Scheduled announcements | From 28 July to the morning of 28 November 2026, one site logged **124 dispatches matched to player starts** for the same announcement within ten seconds. |
-| Daily schedule | One site logged **71 scheduled announcement dispatches on 71 distinct days** from 25 July through 6 October 2026. Its 6 October snapshot contained one daily 09:00 rule. |
+| Live audio | I reconstructed **656.5 streaming hours across 682 sessions** from one returned pilot’s application log for 13 March to 24 August 2026. |
+| Daily schedule | One site logged **71 scheduled announcement starts on 71 distinct dates** from 25 July through 6 October 2026. Its 6 October snapshot held one daily 09:00 rule. |
 | Prayer-time automation | Two installations logged **227 playlist pauses for prayer times** from 6 July to 3 October and from 25 July to 6 October 2026, respectively. |
 | Audio activity | A field analysis found **126 local dates with audio activity** on one Pi, from 25 July through the morning of 28 November 2026. An activity date had a playlist start, a catalogued scheduled announcement dispatch or the start of a grouped live stream. |
 
