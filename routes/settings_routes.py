@@ -9,7 +9,7 @@ from flask import Blueprint, request, jsonify, send_file
 from werkzeug.security import generate_password_hash
 from services.admin_credentials import validate_new_admin_password
 from services.config_service import load_config, save_config
-from utils.helpers import login_required, _flash_redirect
+from utils.helpers import login_required, _flash_redirect, save_session_credentials
 
 
 settings_bp = Blueprint("settings", __name__)
@@ -36,11 +36,9 @@ def api_update_credentials():
     password = request.form.get("password")
     password_confirm = request.form.get("password_confirm")
 
+    changes = {}
     if username and username != config.get("admin_username"):
-        logger.info(
-            f"Admin username changed from {config.get('admin_username')} to {username}"
-        )
-        config["admin_username"] = username
+        changes["admin_username"] = username
 
     if password:
         # Validate password confirmation
@@ -50,12 +48,11 @@ def api_update_credentials():
         try:
             validate_new_admin_password(password, config)
         except ValueError:
-            return _flash_redirect("Kuruluma özel, kurtarma şifresinden farklı bir şifre seçin.", "error", "settings")
+            return _flash_redirect("Kurtarma şifresinden farklı, kuruluma özel en az 8 karakterli bir şifre seçin.", "error", "settings")
 
-        logger.info("Admin password changed")
-        config["admin_password"] = generate_password_hash(password)
+        changes["admin_password"] = generate_password_hash(password)
 
-    if not save_config(config):
+    if changes and not save_session_credentials(config, changes):
         return _flash_redirect("Bilgiler kaydedilemedi.", "error", "settings")
     return _flash_redirect("Yönetici bilgileri güncellendi", "success", "settings")
 
@@ -78,7 +75,7 @@ def api_get_districts():
 @login_required
 def api_update_working_hours():
     """Update working hours settings."""
-    config = load_config()
+    config = {}
     start = request.form.get("working_hours_start", "09:00").strip()
     end = request.form.get("working_hours_end", "22:00").strip()
 
@@ -104,7 +101,7 @@ def api_update_working_hours():
 @login_required
 def api_update_prayer_times():
     """Update prayer times settings."""
-    config = load_config()
+    config = {}
 
     city = request.form.get("prayer_times_city", "")
     district = request.form.get("prayer_times_district", "")

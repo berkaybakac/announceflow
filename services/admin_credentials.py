@@ -1,4 +1,5 @@
 """Panel credential validation shared by login, settings and shell provisioning."""
+import json
 from hashlib import sha256
 from hmac import compare_digest
 
@@ -33,8 +34,24 @@ def password_matches(password, stored):
     return compare_digest(stored.encode(), password.encode())
 
 
+MIN_PASSWORD_LENGTH = 8
+
+
+def credential_version(config):
+    """Bind session signatures to the generation and effective installation credentials."""
+    values = [config.get(key) for key in (
+        "credential_generation", "admin_username", "admin_password",
+        "admin_recovery_enabled", "admin_recovery_username", "admin_recovery_password",
+    )]
+    return sha256(json.dumps(values).encode()).hexdigest()
+
+
+def validate_password(password):
+    if not is_installation_password(password) or len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Choose an installation-specific password of at least {MIN_PASSWORD_LENGTH} characters.")
+
+
 def validate_new_admin_password(password, config):
-    if not is_installation_password(password):
-        raise ValueError("Choose a nonempty, installation-specific password.")
+    validate_password(password)
     if password_matches(password, config.get("admin_recovery_password")):
         raise ValueError("Choose different passwords for admin and recovery.")

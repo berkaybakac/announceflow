@@ -19,6 +19,7 @@ from player import get_player
 from scheduler import get_scheduler
 from logger import log_error, log_web
 from utils.helpers import (
+    json_object_body,
     login_required,
     _json_success,
     _json_error,
@@ -66,14 +67,13 @@ def _resolve_instance_identity() -> tuple[str, str]:
 
     if not instance_id:
         instance_id = f"af-{uuid.uuid4().hex[:12]}"
-        config["instance_id"] = instance_id
         dirty = True
 
     if not site_name:
         site_name = str(config.get("device_name", "")).strip() or socket.gethostname()
 
     if dirty:
-        save_config(config)
+        save_config({"instance_id": instance_id})
 
     return instance_id, site_name
 
@@ -141,14 +141,14 @@ def api_health():
 
 @player_bp.route("/api/play", methods=["POST"])
 @login_required
-def api_play():
+@json_object_body(require_content_type=True)
+def api_play(data):
     """Play a media file."""
     start_time = time.perf_counter()
     blocked = _reject_if_outside_working_hours()
     if blocked:
         return blocked
 
-    data = request.get_json() or {}
     media_id = data.get("media_id")
     is_library_preview = bool(data.get("library_preview", False))
 
@@ -269,9 +269,9 @@ def api_stop():
 
 @player_bp.route("/api/stop-preview", methods=["POST"])
 @login_required
-def api_stop_preview():
+@json_object_body()
+def api_stop_preview(data):
     """Stop preview playback without breaking playlist loop."""
-    data = request.get_json(silent=True) or {}
     raw_media_id = data.get("media_id")
     try:
         media_id = int(raw_media_id)
@@ -333,12 +333,10 @@ def api_stop_preview():
 
 @player_bp.route("/api/volume", methods=["POST"])
 @login_required
-def api_volume():
+@json_object_body()
+def api_volume(data):
     """Set canonical volume state (absolute volume or mute intent)."""
     start_time = time.perf_counter()
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data, dict):
-        return _json_error("Geçersiz istek gövdesi", 400)
 
     has_volume = "volume" in data
     has_muted = "muted" in data

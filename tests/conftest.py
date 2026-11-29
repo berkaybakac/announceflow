@@ -30,11 +30,18 @@ os.environ["ANNOUNCEFLOW_AGENT_RUNTIME_DIR"] = str(_AGENT_RUNTIME)
 # now restore back to this temp DB instead of the dev one.
 import pytest  # noqa: E402
 
+from services import config_service  # noqa: E402
 import database  # noqa: E402
 from database.media_repository import MediaRepository  # noqa: E402
 from database.playback_repository import PlaybackRepository  # noqa: E402
 from database.schedule_repository import ScheduleRepository  # noqa: E402
 from database.usage_repository import UsageRepository  # noqa: E402
+
+
+# Web routes and startup may write identity, credentials and settings.
+# Keep those writes and dotenv reads away from the developer installation.
+config_service._PROJECT_ROOT = str(_RUNTIME_ROOT)
+config_service._DOTENV_LOADED = True
 
 
 def point_database_at(path: str) -> None:

@@ -16,11 +16,9 @@
 from __future__ import annotations
 
 import time
-from collections import deque
 from datetime import datetime, timezone, timedelta
 from unittest.mock import MagicMock
 
-import pytest
 
 import scheduler as scheduler_module
 from scheduler import Scheduler

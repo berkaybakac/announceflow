@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any
 import logging
 
-from .base_repository import BaseRepository
+from .base_repository import BaseRepository as BaseRepository
 from .media_repository import MediaRepository
 from .schedule_repository import ScheduleRepository
 from .playback_repository import PlaybackRepository
@@ -42,6 +42,8 @@ def _get_audio_duration(file_path: str) -> int:
         result = subprocess.run(
             [
                 "ffprobe",
+                "-protocol_whitelist",
+                "file",
                 "-v",
                 "error",
                 "-show_entries",

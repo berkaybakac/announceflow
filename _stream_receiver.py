@@ -23,16 +23,11 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Deque
+from typing import Any, Dict, Optional
 
 from logger import (
     log_error,
     log_warn,
-    log_event,
-    log_trigger,
-    log_schedule,
-    log_prayer,
-    log_system,
 )
 
 
@@ -712,13 +707,14 @@ def _resolve_alsa_device():
 def _build_udp_input_url(port: int) -> str:
     params = ["overrun_nonfatal=1"]
 
-    udp_fifo = os.environ.get("ANNOUNCEFLOW_STREAM_UDP_FIFO", "").strip()
-    if udp_fifo.isdigit() and int(udp_fifo) > 0:
-        params.append(f"fifo_size={udp_fifo}")
-    else:
-        # 4 MB default (~47 s at 88.2 kB/s mono 16-bit 44.1 kHz) absorbs
-        # network jitter bursts without packet loss, reducing ALSA xruns.
-        params.append("fifo_size=4194304")
+    # FFmpeg counts 188-byte units. 22,310 units use just under 4 MiB.
+    try:
+        udp_fifo = int(os.environ.get("ANNOUNCEFLOW_STREAM_UDP_FIFO", ""))
+    except ValueError:
+        udp_fifo = 0
+    if udp_fifo <= 0:
+        udp_fifo = 22310
+    params.append(f"fifo_size={udp_fifo}")
 
     return f"udp://0.0.0.0:{port}?{'&'.join(params)}"
 
@@ -1115,7 +1111,6 @@ def _periodic_memory_probe_loop(
 
 def _health_receiver_loop(port: int, stop_event: threading.Event) -> None:
     """Listen for UDP health telemetry packets from the sender."""
-    import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setblocking(False)
     try:

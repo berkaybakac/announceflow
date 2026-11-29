@@ -174,3 +174,143 @@ def test_upgrade_expires_session_issued_with_previous_policy(panel, monkeypatch)
         assert login(client, "operator", password).location == "/"
     assert client.get("/settings").location == "/login"
     assert login(client, "operator", password).location == "/"
+
+
+@pytest.mark.parametrize("route", ["/api/settings/credentials", "/change-password"])
+def test_password_change_revokes_other_sessions(panel, route):
+    client, path = panel
+    old, new = token_urlsafe(), token_urlsafe()
+    reset_admin_password(path, "operator", old)
+    other = app.test_client()
+    for browser in (client, other):
+        assert login(browser, "operator", old).location == "/"
+    fields = {"password": new, "password_confirm": new}
+    client.post(route, data=fields)
+    assert other.get("/library").location == "/login"
+    assert client.get("/library").status_code == 200
+    assert login(other, "operator", new).location == "/"
+    assert client.get("/logout").location == "/login"
+    assert client.get("/library").location == "/login"
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_local_provisioning_revokes_open_sessions(panel, recovery):
+    client, path = panel
+    password = token_urlsafe()
+    reset_admin_password(path, "operator", password)
+    assert login(client, "operator", password).location == "/"
+    reset_admin_password(path, "operator", token_urlsafe(), recovery=recovery)
+    assert client.get("/library").location == "/login"
+
+
+def test_recovery_consumed_only_on_committed_reset(panel):
+    client, path = panel
+    admin, recovery, new = (token_urlsafe() for _ in range(3))
+    reset_admin_password(path, "operator", admin)
+    reset_admin_password(path, "support", recovery, recovery=True)
+    other = app.test_client()
+    assert login(other, "support", recovery).location == "/change-password"
+    assert login(client, "support", recovery).location == "/change-password"
+    assert client.post("/change-password", data={"password": new, "password_confirm": new}).location == "/"
+    assert other.get("/change-password").location == "/login"
+    assert login(other, "support", recovery).status_code == 200
+    assert_no_session(other)
+    saved = json.loads(path.read_text())
+    assert not saved["admin_recovery_enabled"]
+    assert not saved.get("admin_recovery_password")
+
+
+@pytest.mark.parametrize("route", ["/api/settings/credentials", "/change-password"])
+def test_short_password_preserves_credentials_and_session(panel, route):
+    client, path = panel
+    password = token_urlsafe()
+    reset_admin_password(path, "operator", password)
+    login(client, "operator", password)
+    before = path.read_bytes()
+    short = token_urlsafe()[:7]
+    client.post(route, data={"password": short, "password_confirm": short})
+    assert path.read_bytes() == before
+    assert client.get("/library").status_code == 200
+
+
+@pytest.mark.parametrize("recovery", [True, False])
+def test_provisioning_minimum_password_length(panel, recovery):
+    _, path = panel
+    with pytest.raises(ValueError):
+        reset_admin_password(path, "operator", token_urlsafe()[:7], recovery=recovery)
+    reset_admin_password(path, "operator", token_urlsafe()[:8], recovery=recovery)
+
+
+def test_throttle_by_peer_expires_without_affecting_other_clients(panel, monkeypatch):
+    import time
+
+    client, path = panel
+    password = token_urlsafe()
+    reset_admin_password(path, "operator", password)
+
+    def attempt(address, value, forwarded=""):
+        return client.post("/login", data={"username": "operator", "password": value},
+                           environ_overrides={"REMOTE_ADDR": address},
+                           headers={"X-Forwarded-For": forwarded})
+
+    for _ in range(10):
+        assert attempt("192.0.2.10", token_urlsafe()).status_code == 200
+    throttled = attempt("192.0.2.10", password, "192.0.2.11")
+    assert throttled.status_code == 429
+    assert int(throttled.headers["Retry-After"]) <= 60
+    assert attempt("192.0.2.11", password).location == "/"
+    later = time.monotonic() + 61
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    assert attempt("192.0.2.10", password).location == "/"
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_session_cookie_attributes(panel, scheme):
+    client, path = panel
+    password = token_urlsafe()
+    reset_admin_password(path, "operator", password)
+    response = client.post("/login", base_url=f"{scheme}://localhost",
+                           data={"username": "operator", "password": password})
+    cookie = response.headers["Set-Cookie"].split("; ")
+    assert "HttpOnly" in cookie and "SameSite=Lax" in cookie
+    assert ("Secure" in cookie) == (scheme == "https")
+
+
+def test_short_signing_override_falls_back_to_persistent_key(panel, monkeypatch):
+    from web_panel import _resolve_secret_key
+
+    short = token_urlsafe()[:8]
+    monkeypatch.setenv("FLASK_SECRET_KEY", short)
+    strong = _resolve_secret_key()
+    assert len(strong) >= 16 and strong != short
+    assert _resolve_secret_key() == strong
+
+
+def test_environment_credentials_stay_out_of_settings_writes(panel, monkeypatch):
+    client, path = panel
+    password = token_urlsafe()
+    monkeypatch.setenv("ADMIN_PASSWORD", password)
+    assert login(client, "admin", password).location == "/"
+    client.post("/api/settings/working-hours", data={})
+    config_service.save_config(config_service.load_config())  # legacy whole-config writer
+    saved = json.loads(path.read_text())
+    assert not {"admin_password", "admin_username", "flask_secret_key"} & saved.keys()
+
+
+def test_inflight_session_cannot_overwrite_or_resign_after_reset(panel, monkeypatch):
+    import web_panel
+
+    client, path = panel
+    old, new, stale = (token_urlsafe() for _ in range(3))
+    reset_admin_password(path, "operator", old)
+    login(client, "operator", old)
+
+    def hash_during_reset(password):
+        # The local reset commits after this request authenticates, before its write.
+        reset_admin_password(path, "operator", new)
+        return generate_password_hash(password)
+
+    monkeypatch.setattr(web_panel, "generate_password_hash", hash_during_reset)
+    client.post("/change-password", data={"password": stale, "password_confirm": stale})
+    assert client.get("/library").location == "/login"
+    assert login(client, "operator", new).location == "/"

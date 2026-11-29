@@ -11,8 +11,6 @@ from player import AudioPlayer
 from _stream_receiver import (
     _log_xrun_snapshot,
     _log_jitter_anomaly,
-    _XRUN_SNAPSHOT_INTERVAL,
-    _JITTER_ANOMALY_INTERVAL,
     _read_process_rss_mb,
     _emit_memory_probe_sample,
 )

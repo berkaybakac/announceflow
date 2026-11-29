@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 from getpass import getpass
+from secrets import token_hex
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,9 @@ from werkzeug.security import generate_password_hash
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Support direct execution from the installation directory.
 sys.path.insert(0, str(PROJECT_ROOT))
-from services.admin_credentials import is_installation_password, password_matches, validate_new_admin_password
+from services.admin_credentials import (  # noqa: E402 (standalone CLI)
+    MIN_PASSWORD_LENGTH, password_matches, validate_new_admin_password, validate_password,
+)
 
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
@@ -92,12 +95,11 @@ def reset_admin_password(config_path: Path, username: str, password: str, *, rec
     username = username.strip()
     if not username:
         raise ValueError("username cannot be empty")
-    if len(password) < 6:
-        raise ValueError("password must be at least 6 characters")
 
     config = _load_config(config_path)
     if recovery:
-        if not is_installation_password(password) or password_matches(password, config.get("admin_password")):
+        validate_password(password)
+        if password_matches(password, config.get("admin_password")):
             raise ValueError("Choose a separate, installation-specific recovery password.")
         prefix = "admin_recovery"
         config["admin_recovery_enabled"] = True
@@ -108,6 +110,7 @@ def reset_admin_password(config_path: Path, username: str, password: str, *, rec
     password_hash = generate_password_hash(password)
     config[f"{prefix}_username"] = username
     config[f"{prefix}_password"] = password_hash
+    config["credential_generation"] = token_hex(16)
     _atomic_write_json(config_path, config)
     return password_hash
 
@@ -121,8 +124,8 @@ def _prompt_password(account: str) -> str:
             print("Passwords do not match.", file=sys.stderr)
             continue
 
-        if len(password) < 6:
-            print("Password must be at least 6 characters.", file=sys.stderr)
+        if len(password) < MIN_PASSWORD_LENGTH:
+            print(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.", file=sys.stderr)
             continue
 
         return password

@@ -10,6 +10,10 @@ set -e  # Exit on error
 if [ "${1:-}" != "local" ]; then
     PI_HOST="${1:-${PI_HOST:?Pass the device hostname or set PI_HOST}}"
     : "${PI_USER:?Set PI_USER to the device SSH account}"
+    if [[ ! "$PI_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || ! "$PI_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+        echo "Unsupported SSH user or IPv4 hostname." >&2
+        exit 1
+    fi
 fi
 SERVICE_NAME="announceflow.service"
 RELEASE_STAMP_FILE="release_stamp.json"
@@ -77,6 +81,11 @@ elif [ "${DEPLOY_PROFILE}" = "clean-delivery" ]; then
         "media/"
         "runtime/"
         "announceflow.db"
+        "*.db-wal"
+        "*.db-shm"
+        "*.db-journal"
+        "prayer_times_cache.json"
+        "cities_districts_cache.json"
     )
 fi
 
@@ -113,7 +122,7 @@ SOCKET="/tmp/aflow_ssh_socket_$$"
 SSH_OPTS="-4 -o StrictHostKeyChecking=accept-new -o ControlPath=$SOCKET -o ControlMaster=auto -o ControlPersist=600"
 
 # Cleanup socket on exit
-trap "rm -f $SOCKET $RELEASE_STAMP_LOCAL" EXIT
+trap 'rm -f "$SOCKET" "$RELEASE_STAMP_LOCAL"' EXIT
 
 echo "========================================"
 echo " AnnounceFlow - Deployment Script"
@@ -142,11 +151,11 @@ echo ""
 
 # 1. Create destination directory on Pi
 echo "[1/5] Creating destination directory..."
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "mkdir -p ${DEST_DIR}"
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "mkdir -p ${DEST_DIR}"
 
 # 1.5 Clean remote pycache to ensure fresh code
 echo "[1.5/5] Cleaning remote pycache..."
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "find ${DEST_DIR} -name '__pycache__' -type d -exec rm -rf {} +"
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "find ${DEST_DIR} -name '__pycache__' -type d -exec rm -rf {} +"
 
 # 2. Sync files
 echo "[2/5] Syncing project files... (compression: ${RSYNC_COMPRESSION_STATE}, profile: ${DEPLOY_PROFILE})"
@@ -163,24 +172,26 @@ RSYNC_CMD+=(./ "${PI_USER}@${PI_HOST}:${DEST_DIR}/")
 if [ "${DEPLOY_PROFILE}" = "clean-delivery" ]; then
     echo ""
     echo "[2.1/5] Applying clean-delivery sanitization on target..."
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "\
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "\
+set -e; \
+if [ \"\$(systemctl show -p LoadState --value ${SERVICE_NAME})\" != not-found ]; then sudo -n systemctl stop ${SERVICE_NAME}; fi; \
 mkdir -p ${DEST_DIR}/media ${DEST_DIR}/logs ${DEST_DIR}/runtime; \
 find ${DEST_DIR}/media -mindepth 1 -delete; \
 find ${DEST_DIR}/logs -mindepth 1 -delete; \
 find ${DEST_DIR}/runtime -mindepth 1 -delete; \
-find ${DEST_DIR} -maxdepth 1 -type f -name '*.db' -delete; \
+find ${DEST_DIR} -maxdepth 1 -type f \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name 'prayer_times_cache.json' -o -name 'cities_districts_cache.json' -o -name 'prayer_times_cache.json.corrupt.*' -o -name 'cities_districts_cache.json.corrupt.*' \) -delete; \
 touch ${DEST_DIR}/media/.gitkeep"
 fi
 
 echo ""
 # 2.2 Upload release stamp (commit metadata)
 echo "[2.2/5] Uploading release stamp..."
-scp ${SSH_OPTS} "${RELEASE_STAMP_LOCAL}" ${PI_USER}@${PI_HOST}:${DEST_DIR}/${RELEASE_STAMP_FILE}
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "chmod 644 ${DEST_DIR}/${RELEASE_STAMP_FILE}"
+scp ${SSH_OPTS} "${RELEASE_STAMP_LOCAL}" "${PI_USER}@${PI_HOST}:${DEST_DIR}/${RELEASE_STAMP_FILE}"
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "chmod 644 ${DEST_DIR}/${RELEASE_STAMP_FILE}"
 
 echo ""
 # Ensure Flask secret key exists on Pi and protect .env permissions
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "\
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "\
 if [ ! -f ${DEST_DIR}/.env ]; then touch ${DEST_DIR}/.env; fi; \
 if ! grep -q '^FLASK_SECRET_KEY=' ${DEST_DIR}/.env; then \
   echo \"FLASK_SECRET_KEY=\$(/usr/bin/python3 -c 'import secrets;print(secrets.token_hex(32))')\" >> ${DEST_DIR}/.env; \
@@ -196,8 +207,8 @@ fi
 
 if [ "${INSTALL_SYSTEM_DEPS}" = "1" ]; then
     echo "[2.5/5] Installing system dependencies (mpg123, ffmpeg)..."
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo -n true"
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo apt-get update && sudo apt-get install -y mpg123 ffmpeg alsa-utils"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo -n true"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo apt-get update && sudo apt-get install -y mpg123 ffmpeg alsa-utils"
 else
     echo "[2.5/5] Skipping system dependencies (DEPLOY_INSTALL_SYSTEM_DEPS=${INSTALL_SYSTEM_DEPS})"
 fi
@@ -206,11 +217,11 @@ fi
 # field-update. Was previously nested under INSTALL_SYSTEM_DEPS, which
 # field-update defaults to 0, so it never actually applied on live sites.
 JOURNALD_MARKER="/etc/systemd/journald.conf.d/announceflow-persist.conf"
-if ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "test -f ${JOURNALD_MARKER}"; then
+if ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "test -f ${JOURNALD_MARKER}"; then
     echo "[2.6/5] Persistent journald already configured"
 else
     echo "[2.6/5] Enabling persistent journald..."
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "\
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "\
         sudo mkdir -p /var/log/journal && \
         sudo systemd-tmpfiles --create --prefix /var/log/journal && \
         sudo mkdir -p /etc/systemd/journald.conf.d && \
@@ -221,7 +232,7 @@ fi
 echo ""
 echo "[3/5] Installing Python dependencies on Pi..."
 # Filter out pygame and desktop build tools (pyinstaller, etc) from requirements.txt
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "cd ${DEST_DIR} && grep -vE 'pygame|pyinstaller|altgraph|macholib|pefile' requirements.txt > requirements_pi.txt && pip3 install --break-system-packages -r requirements_pi.txt"
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "cd ${DEST_DIR} && grep -vE 'pygame|pyinstaller|altgraph|macholib|pefile' requirements.txt > requirements_pi.txt && pip3 install --break-system-packages -r requirements_pi.txt"
 
 echo ""
 echo "[4/6] Creating systemd service file..."
@@ -243,8 +254,7 @@ RestartSec=10
 # Lets the receiver self-nice (on by default) without running as root.
 AmbientCapabilities=CAP_SYS_NICE
 
-# Kill the receiver/ffmpeg child on restart too (default KillMode leaves
-# them orphaned, risking ALSA/UDP port conflicts on the next start).
+# Use systemd’s default control-group cleanup for all service children.
 KillMode=control-group
 
 [Install]
@@ -252,7 +262,7 @@ WantedBy=multi-user.target
 EOF
 
 # Copy service file
-scp ${SSH_OPTS} announceflow.service ${PI_USER}@${PI_HOST}:${DEST_DIR}/
+scp ${SSH_OPTS} announceflow.service "${PI_USER}@${PI_HOST}:${DEST_DIR}/"
 
 echo ""
 INSTALL_SYSTEMD_SERVICE="${DEPLOY_INSTALL_SYSTEMD_SERVICE:-1}"
@@ -262,8 +272,8 @@ fi
 
 if [ "${INSTALL_SYSTEMD_SERVICE}" = "1" ]; then
     echo "[5/6] Installing and reloading systemd service..."
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo -n true"
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo install -m 644 ${DEST_DIR}/${SERVICE_NAME} /etc/systemd/system/${SERVICE_NAME} && sudo systemctl daemon-reload && sudo systemctl enable ${SERVICE_NAME}"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo -n true"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo install -m 644 ${DEST_DIR}/${SERVICE_NAME} /etc/systemd/system/${SERVICE_NAME} && sudo systemctl daemon-reload && sudo systemctl enable ${SERVICE_NAME}"
 else
     echo "[5/6] Skipping systemd service install (DEPLOY_INSTALL_SYSTEMD_SERVICE=${INSTALL_SYSTEMD_SERVICE})"
 fi
@@ -271,18 +281,18 @@ fi
 echo ""
 echo "[6/6] Restarting announceflow service..."
 if [ "${DEPLOY_PROFILE}" = "field-update" ] && [ "${INSTALL_SYSTEMD_SERVICE}" != "1" ]; then
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "\
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "\
 pid=\$(pgrep -u ${PI_USER} -f '^/usr/bin/python3 ${DEST_DIR}/main.py$' | head -n 1); \
 if [ -n \"\$pid\" ]; then kill -TERM \"\$pid\"; else echo 'announceflow process not found; assuming service manager will start it'; fi"
 else
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo -n true"
-    ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "sudo systemctl restart ${SERVICE_NAME} && sudo systemctl status ${SERVICE_NAME} --no-pager | head -n 10"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo -n true"
+    ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "sudo systemctl restart ${SERVICE_NAME} && sudo systemctl status ${SERVICE_NAME} --no-pager | head -n 10"
 fi
 
 echo ""
 # 6.5 Post-deploy health check
 echo "[6.5/6] Running post-deploy health check..."
-ssh ${SSH_OPTS} ${PI_USER}@${PI_HOST} "cd ${DEST_DIR} && /usr/bin/python3 - << 'PY'
+ssh ${SSH_OPTS} "${PI_USER}@${PI_HOST}" "cd ${DEST_DIR} && /usr/bin/python3 - << 'PY'
 import json
 import time
 import urllib.request
@@ -305,7 +315,8 @@ for attempt in range(1, 16):
         with urllib.request.urlopen(url, timeout=3) as response:
             body = response.read().decode('utf-8', errors='replace')
             data = json.loads(body)
-            if response.status == 200 and data.get('status') == 'ok':
+            scheduler = data.get('scheduler', {})
+            if response.status == 200 and data.get('status') == 'ok' and isinstance(scheduler, dict) and scheduler.get('running', True) is True:
                 print(f'Health check OK (attempt {attempt}): {url}')
                 print(f'Backend: {data.get(\"player\", {}).get(\"backend\", \"unknown\")}')
                 print(f'Scheduler running: {data.get(\"scheduler\", {}).get(\"running\", False)}')

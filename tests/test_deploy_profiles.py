@@ -43,11 +43,14 @@ def test_cleanup_only_runs_for_clean_delivery_profile():
     assert 'if [ "${DEPLOY_PROFILE}" = "field-update" ]; then' in script
     assert 'find ${DEST_DIR}/media -mindepth 1 -delete' in script
 
-    cleanup_start = script.index('if [ "${DEPLOY_PROFILE}" = "clean-delivery" ]; then')
+    cleanup_start = script.index('\nif [ "${DEPLOY_PROFILE}" = "clean-delivery" ]; then')
     cleanup_end = script.index("# 2.2 Upload release stamp")
     cleanup_block = script[cleanup_start:cleanup_end]
 
     assert "field-update" not in cleanup_block
+    assert cleanup_block.index("systemctl stop") < cleanup_block.index("-delete")
+    for pattern in ("*.db-wal", "*.db-shm", "*.db-journal", "prayer_times_cache.json", "cities_districts_cache.json"):
+        assert pattern in cleanup_block
 
 
 def test_field_update_skips_system_dependency_install_by_default():

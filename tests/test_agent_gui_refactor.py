@@ -8,7 +8,7 @@ Validates the V2 GUI changes:
 """
 import os
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -286,7 +286,7 @@ class TestLoadingState:
 class TestModernButtonEnhancements:
     def test_set_disabled_method(self):
         """ModernButton should have set_disabled method."""
-        agent_mod = _import_agent()
+        _import_agent()
         source_path = os.path.join(_agent_dir, "agent.py")
         with open(source_path) as f:
             source = f.read()

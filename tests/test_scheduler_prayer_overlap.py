@@ -16,7 +16,6 @@ Scenario: mesai ends BEFORE prayer starts (e.g. mesai 16:00, prayer 16:55).
 """
 from unittest.mock import patch
 
-import pytest
 
 from scheduler import Scheduler
 

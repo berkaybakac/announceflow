@@ -3,6 +3,8 @@ AnnounceFlow - Media Routes
 API endpoints for media file management (upload, delete).
 """
 import os
+import sqlite3
+from pathlib import Path
 import subprocess
 import tempfile
 import shutil
@@ -12,7 +14,7 @@ from flask import Blueprint, request, redirect, url_for, flash, jsonify
 from werkzeug.utils import secure_filename
 import database as db
 from logger import log_web
-from utils.helpers import login_required, _flash_redirect
+from utils.helpers import json_object_body, login_required, _flash_redirect
 from services.config_service import load_config
 
 
@@ -62,6 +64,8 @@ def convert_to_mp3(input_path: str, output_path: str) -> bool:
         result = subprocess.run(
             [
                 "ffmpeg",
+                "-protocol_whitelist",
+                "file",
                 "-y",
                 "-i",
                 input_path,
@@ -95,6 +99,8 @@ def get_audio_duration(file_path: str) -> int:
         result = subprocess.run(
             [
                 "ffprobe",
+                "-protocol_whitelist",
+                "file",
                 "-v",
                 "error",
                 "-show_entries",
@@ -120,6 +126,8 @@ def has_audio_stream(file_path: str) -> bool:
         result = subprocess.run(
             [
                 "ffprobe",
+                "-protocol_whitelist",
+                "file",
                 "-v",
                 "error",
                 "-select_streams",
@@ -145,6 +153,8 @@ def get_primary_audio_codec(file_path: str) -> str:
         result = subprocess.run(
             [
                 "ffprobe",
+                "-protocol_whitelist",
+                "file",
                 "-v",
                 "error",
                 "-select_streams",
@@ -164,6 +174,26 @@ def get_primary_audio_codec(file_path: str) -> str:
     except Exception:
         pass
     return ""
+
+
+def _reserve_output(directory, base, extension):
+    index = 0
+    while True:
+        suffix = f"_{index}" if index else ""
+        path = directory / f"{base}{suffix}{extension}"
+        try:
+            with path.open("xb"):
+                return path
+        except FileExistsError:
+            index += 1
+
+
+def _delete_stored_file(filepath):
+    path = Path(filepath)
+    root = Path(MEDIA_FOLDER).resolve()
+    if not path.parent.resolve().is_relative_to(root) or root not in path.resolve().parents:
+        raise ValueError("Stored media path outside media folder")
+    path.unlink(missing_ok=True)
 
 
 @media_bp.route("/api/media/upload", methods=["POST"])
@@ -199,84 +229,46 @@ def api_media_upload():
 
         # Check if conversion is needed
         # Save everything to temp first, then decide direct save vs conversion
-        temp_suffix = ext or ".tmp"
-        with tempfile.NamedTemporaryFile(suffix=temp_suffix, delete=False) as tmp:
-            temp_path = tmp.name
+        output = None
+        with tempfile.TemporaryDirectory() as staging:
+            temp_path = os.path.join(staging, "upload" + ext)
             file.save(temp_path)
-
-        try:
             temp_size = os.path.getsize(temp_path)
             if _is_recent_duplicate_upload(original_filename, media_type, temp_size):
                 return _err(
                     "Aynı dosya kısa sürede tekrar gönderildi. Çift tıklama engellendi.",
                     "warning",
                 )
-
             if not has_audio_stream(temp_path):
                 return _err("Yüklenen dosya bozuk veya ses akışı içermiyor.")
 
             codec = get_primary_audio_codec(temp_path)
             needs_convert = ext_lower in NEEDS_CONVERSION or codec != "mp3"
+            directory = Path(MEDIA_FOLDER) / subfolder
+            try:
+                output = _reserve_output(directory, base, ".mp3" if needs_convert else ext)
+                filename = output.name
+                if needs_convert:
+                    if not convert_to_mp3(temp_path, str(output)):
+                        return _err(f"{original_filename} dönüştürülemedi. ffmpeg hatası.")
+                    if get_primary_audio_codec(str(output)) != "mp3":
+                        return _err(f"{original_filename} dönüştürüldü ama MP3 doğrulaması başarısız.")
+                else:
+                    shutil.copyfile(temp_path, output)
 
-            if needs_convert:
-                # Convert to canonical MP3 even when extension is .mp3 but codec is not mp3.
-                mp3_filename = f"{base}.mp3"
-                mp3_filepath = os.path.join(MEDIA_FOLDER, subfolder, mp3_filename)
-
-                # Ensure unique filename
-                counter = 1
-                while os.path.exists(mp3_filepath):
-                    mp3_filename = f"{base}_{counter}.mp3"
-                    mp3_filepath = os.path.join(MEDIA_FOLDER, subfolder, mp3_filename)
-                    counter += 1
-
-                if not convert_to_mp3(temp_path, mp3_filepath):
-                    try:
-                        if os.path.exists(mp3_filepath):
-                            os.remove(mp3_filepath)
-                    except OSError:
-                        pass
-                    return _err(f"{original_filename} dönüştürülemedi. ffmpeg hatası.")
-
-                converted_codec = get_primary_audio_codec(mp3_filepath)
-                if converted_codec != "mp3":
-                    try:
-                        os.remove(mp3_filepath)
-                    except OSError:
-                        pass
-                    return _err(
-                        f"{original_filename} dönüştürüldü ama MP3 doğrulaması başarısız."
-                    )
-
-                duration = get_audio_duration(mp3_filepath)
-                db.add_media_file(mp3_filename, mp3_filepath, media_type, duration)
-                log_web("upload", {"filename": mp3_filename, "media_type": media_type})
-                success_msg = f"{original_filename} → {mp3_filename} dönüştürüldü ve yüklendi!"
-                if not is_ajax:
-                    flash(success_msg, "success")
-            else:
-                # True MP3: keep original file as-is.
-                target_filename = original_filename
-                filepath = os.path.join(MEDIA_FOLDER, subfolder, target_filename)
-
-                counter = 1
-                while os.path.exists(filepath):
-                    target_filename = f"{base}_{counter}{ext}"
-                    filepath = os.path.join(MEDIA_FOLDER, subfolder, target_filename)
-                    counter += 1
-
-                shutil.move(temp_path, filepath)
-                temp_path = None
-
-                duration = get_audio_duration(filepath)
-                db.add_media_file(target_filename, filepath, media_type, duration)
-                log_web("upload", {"filename": target_filename, "media_type": media_type})
-                success_msg = f"{target_filename} başarıyla yüklendi!"
-                if not is_ajax:
-                    flash(success_msg, "success")
-        finally:
-            if temp_path and os.path.exists(temp_path):
-                os.remove(temp_path)
+                duration = get_audio_duration(str(output))
+                db.add_media_file(filename, str(output), media_type, duration)
+                output = None  # The database now owns the file.
+            except sqlite3.Error:
+                if is_ajax:
+                    return jsonify(success=False, message="Dosya kaydedilemedi"), 500
+                return _flash_redirect("Dosya kaydedilemedi", "error", "library")
+            finally:
+                if output is not None:
+                    output.unlink(missing_ok=True)
+            log_web("upload", {"filename": filename, "media_type": media_type})
+            if not is_ajax:
+                flash(f"{filename} başarıyla yüklendi!", "success")
     else:
         return _err(
             "Geçersiz dosya türü. Kabul edilen: MP3, WAV, OGG, AIFF, FLAC, M4A, WMA, MP2"
@@ -298,8 +290,9 @@ def api_media_delete(media_id):
 
     # Delete file from disk
     try:
-        if os.path.exists(media["filepath"]):
-            os.remove(media["filepath"])
+        _delete_stored_file(media["filepath"])
+    except (ValueError, RuntimeError):
+        return jsonify(success=False, message="Geçersiz medya yolu"), 400
     except OSError:
         return (
             jsonify(
@@ -322,9 +315,9 @@ def api_media_delete(media_id):
 
 @media_bp.route("/api/media/delete-batch", methods=["POST"])
 @login_required
-def api_media_delete_batch():
+@json_object_body()
+def api_media_delete_batch(data):
     """Delete multiple media files by IDs."""
-    data = request.get_json(silent=True) or {}
     raw_ids = data.get("ids", [])
 
     if not isinstance(raw_ids, list):
@@ -354,9 +347,8 @@ def api_media_delete_batch():
             continue
 
         try:
-            if os.path.exists(media["filepath"]):
-                os.remove(media["filepath"])
-        except OSError:
+            _delete_stored_file(media["filepath"])
+        except (OSError, ValueError, RuntimeError):
             failed_count += 1
             continue
 
@@ -377,7 +369,7 @@ def api_media_delete_batch():
                     "not_found_count": not_found_count,
                 }
             ),
-            404,
+            400 if failed_count else 404,
         )
 
     return jsonify(

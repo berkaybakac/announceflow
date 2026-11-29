@@ -2,14 +2,17 @@
 import os
 import socket
 import sys
-import threading
 import time
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 # Ensure agent package is importable
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
+
+
+from stream_client import StreamClient  # noqa: E402 (agent path above)
+import stream_client as stream_client_module  # noqa: E402
 
 
 # --------------- soundcard mock setup ---------------
@@ -47,7 +50,7 @@ class _FakeJoinThread:
 
 # numpy mock for environments where numpy is not installed
 try:
-    import numpy as _real_np
+    import numpy  # noqa: F401 (exercise the optional import)
     _np_available = True
 except ImportError:
     _np_available = False
@@ -96,10 +99,6 @@ def _patch_dependencies(monkeypatch):
     yield
 
 
-from stream_client import StreamClient
-import stream_client as stream_client_module
-
-
 # --------------- 1. start_sender success ---------------
 
 
@@ -109,8 +108,6 @@ class TestStartSender:
         client = StreamClient()
 
         # Make the capture loop run briefly then stop
-        original_capture = client._capture_loop
-
         def fake_capture(host, port):
             # Simulate a running capture loop
             while client._running:

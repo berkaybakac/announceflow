@@ -1,5 +1,4 @@
 import json
-import os
 import pytest
 from datetime import datetime, timedelta, timezone
 from flask import Flask

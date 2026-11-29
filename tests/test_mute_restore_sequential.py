@@ -5,8 +5,7 @@ Covers: Happy, Sad, Critical, and Stress scenarios for the single-thread
 volume restore → playlist resume ordering guarantee.
 """
 
-import threading
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 from scheduler import Scheduler
 

@@ -9,7 +9,6 @@ import argparse
 import glob
 import os
 import json
-import time
 from datetime import datetime, timedelta, timezone
 
 # Standard configuration

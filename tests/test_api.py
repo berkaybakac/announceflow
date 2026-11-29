@@ -112,7 +112,7 @@ def test_volume():
     # Set new volume
     new_vol = 75 if current_vol != 75 else 80
     r = SESSION.post(f"{BASE_URL}/api/volume", json={"volume": new_vol}, timeout=5)
-    assert r.json()["success"] == True, "Volume set failed"
+    assert r.json()["success"] is True, "Volume set failed"
 
     # Restore original
     SESSION.post(f"{BASE_URL}/api/volume", json={"volume": current_vol}, timeout=5)
@@ -146,7 +146,7 @@ def test_playlist_operations():
     r = SESSION.post(f"{BASE_URL}/api/playlist/stop", timeout=5)
     assert r.status_code == 200, f"Status: {r.status_code}"
     data = r.json()
-    assert data.get("success") == True, "Playlist stop failed"
+    assert data.get("success") is True, "Playlist stop failed"
     print("  Playlist stop: OK")
     print("✓ Playlist blueprint OK")
 

@@ -24,7 +24,6 @@ import threading
 import time
 from unittest.mock import MagicMock
 
-import pytest
 
 from scheduler import Scheduler
 

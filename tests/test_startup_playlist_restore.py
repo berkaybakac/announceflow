@@ -247,3 +247,55 @@ def test_inactive_playlist_is_not_restored(monkeypatch, temp_db, tracks):
     player.apply_playlist_state.assert_not_called()
     player.play_next.assert_not_called()
     scheduler.defer_playlist_restore.assert_not_called()
+
+
+def test_decoder_receives_sigterm_before_parent_handler(monkeypatch, temp_db, tracks):
+    """Send TERM to a stand-in decoder first. It must survive until player.stop."""
+    import os
+    import signal
+    import subprocess
+
+    if not hasattr(signal, "pthread_sigmask"):
+        pytest.skip("The systemd service runs on POSIX")
+    import player as player_mod
+
+    player = player_mod.AudioPlayer()
+    monkeypatch.setattr(player_mod, "AUDIO_BACKEND", "mpg123")
+    monkeypatch.setattr(player, "_alsa_device_candidates", [])
+    child = None
+    popen = subprocess.Popen
+
+    def start_decoder(*args, **kwargs):
+        nonlocal child
+        # A pipe handshake proves the decoder processed a command after the signal.
+        child = popen([sys.executable, "-u", "-c",
+                       "import sys; print('ready'); print(input()); input()"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", start_decoder)
+    player.apply_playlist_state(playlist=tracks, index=0, loop=True,
+                                runtime_active=True, db_active=True)
+    advance = MagicMock()
+    monkeypatch.setattr(player, "play_next", advance)
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    try:
+        assert player._play_mpg123(tracks[0], player._playback_session)
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
+        assert child.stdout.readline().strip() == "ready"
+        os.kill(child.pid, signal.SIGTERM)
+        child.stdin.write("still playing\n")
+        child.stdin.flush()
+        assert child.stdout.readline().strip() == "still playing"
+        player.apply_playlist_state(runtime_active=False)
+        player.stop(persist_inactive=False)
+        assert child.wait(timeout=2) < 0
+        advance.assert_not_called()
+        state = db.get_playlist_state()
+        assert (state["active"], state["index"]) == (True, 0)
+    finally:
+        if child:
+            child.kill()
+            child.wait(timeout=2)
+            child.stdin.close()
+            child.stdout.close()

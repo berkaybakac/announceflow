@@ -1,7 +1,6 @@
 """
 Playback and playlist state repository.
 """
-import sqlite3
 import json
 from typing import Optional, List, Dict, Any
 from .base_repository import BaseRepository

@@ -23,7 +23,7 @@ from flask import Blueprint, jsonify, request
 from logger import log_system
 from services.audio_alert_service import clamp_window_minutes, get_audio_alerts
 from services.stream_service import get_stream_service
-from utils.helpers import _json_error, _json_success, login_required
+from utils.helpers import json_object_body, _json_error, _json_success, login_required
 
 # e.g. "v2.5.0-1a2b3c4", "main-1a2b3c4", "dev"; anything else is dropped.
 _AGENT_VERSION_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
@@ -36,7 +36,8 @@ _stream_service = get_stream_service()
 
 @stream_bp.route("/api/stream/start", methods=["POST"])
 @login_required
-def stream_start():
+@json_object_body(optional=True)
+def stream_start(data):
     """Start stream.
 
     Agent call (device header present): immediate receiver start.
@@ -63,10 +64,7 @@ def stream_start():
             device_name=device_name,
         )
     else:
-        payload = request.get_json(silent=True) or {}
-        target_device_id = None
-        if isinstance(payload, dict):
-            target_device_id = str(payload.get("target_device_id") or "").strip() or None
+        target_device_id = str(data.get("target_device_id") or "").strip() or None
         result = _stream_service.request_remote_state(
             should_stream=True,
             issued_by="panel",
@@ -95,7 +93,8 @@ def stream_start():
 
 @stream_bp.route("/api/stream/stop", methods=["POST"])
 @login_required
-def stream_stop():
+@json_object_body(optional=True)
+def stream_stop(data):
     """Stop stream.
 
     Agent call (device header present): immediate receiver stop.
@@ -120,10 +119,7 @@ def stream_stop():
             reason=stop_origin or "api_stop_request",
         )
     else:
-        payload = request.get_json(silent=True) or {}
-        target_device_id = None
-        if isinstance(payload, dict):
-            target_device_id = str(payload.get("target_device_id") or "").strip() or None
+        target_device_id = str(data.get("target_device_id") or "").strip() or None
         result = _stream_service.request_remote_state(
             should_stream=False,
             issued_by="panel",

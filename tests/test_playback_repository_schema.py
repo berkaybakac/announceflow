@@ -10,7 +10,6 @@ Fix: _has_volume_revision_column() uses PRAGMA table_info() — a read-only
 metadata query that never fails due to write contention.
 """
 import sqlite3
-from unittest.mock import patch
 
 import pytest
 

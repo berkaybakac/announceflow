@@ -3,6 +3,8 @@
 import io
 import json
 import time
+import subprocess
+from unittest.mock import MagicMock
 from collections import deque
 
 import _stream_receiver as receiver
@@ -42,7 +44,7 @@ def test_udp_input_url_default(monkeypatch):
     monkeypatch.delenv("ANNOUNCEFLOW_STREAM_UDP_FIFO", raising=False)
     url = receiver._build_udp_input_url(5800)
     assert "overrun_nonfatal=1" in url
-    assert "fifo_size=4194304" in url  # 4 MB default — jitter buffer
+    assert "fifo_size=22310" in url  # 4 MiB default — jitter buffer
 
 
 def test_udp_input_url_with_fifo(monkeypatch):
@@ -50,7 +52,7 @@ def test_udp_input_url_with_fifo(monkeypatch):
     url = receiver._build_udp_input_url(5800)
     assert "overrun_nonfatal=1" in url
     assert "fifo_size=262144" in url
-    assert "fifo_size=4194304" not in url  # env var replaces default
+    assert "fifo_size=22310" not in url  # env var replaces default
 
 
 def test_resolve_ffmpeg_log_rotation_reads_env(monkeypatch):
@@ -392,21 +394,19 @@ def test_exit_event_emission_sigterm_no_handler_now_emits(monkeypatch):
 
 
 def test_udp_input_url_zero_env_falls_back_to_default(monkeypatch):
-    """ANNOUNCEFLOW_STREAM_UDP_FIFO=0 is treated as unset; default 4 MB used."""
+    """ANNOUNCEFLOW_STREAM_UDP_FIFO=0 is treated as unset; default 4 MiB used."""
     monkeypatch.setenv("ANNOUNCEFLOW_STREAM_UDP_FIFO", "0")
     url = receiver._build_udp_input_url(5800)
-    assert "fifo_size=4194304" in url
+    assert "fifo_size=22310" in url
 
 
 def test_udp_input_url_invalid_env_falls_back_to_default(monkeypatch):
-    """Non-numeric env var falls back to 4 MB default."""
+    """Non-numeric env var falls back to 4 MiB default."""
     monkeypatch.setenv("ANNOUNCEFLOW_STREAM_UDP_FIFO", "notanumber")
     url = receiver._build_udp_input_url(5800)
-    assert "fifo_size=4194304" in url
+    assert "fifo_size=22310" in url
 
 
-import subprocess
-from unittest.mock import MagicMock
 
 def test_cleanup_idempotent_guard():
     """Double _cleanup call should only invoke stop_process once."""

@@ -3,9 +3,11 @@ AnnounceFlow Helpers
 Reusable helper functions for routes.
 """
 import functools
+import secrets
 from flask import jsonify, flash, redirect, request, url_for, session
 import database as db
-from services.config_service import load_config
+from services.admin_credentials import credential_version
+from services.config_service import load_config, get_config
 from scheduler import is_within_working_hours
 
 
@@ -13,6 +15,18 @@ WORKING_HOURS_BLOCK_MESSAGE = (
     "Mesai saatleri dışında işlem yapılamaz. "
     "Ayarlar'dan mesai saatlerini pasif yaparsanız işlemi yapabilirsiniz."
 )
+
+
+CREDENTIAL_VERSION_KEY = "announceflow.credential_version"
+
+
+def save_session_credentials(config, changes):
+    """Only the request that committed the credential change can re-sign its session."""
+    changes["credential_generation"] = secrets.token_hex(16)
+    if not get_config().update_all(changes, expected_version=request.environ[CREDENTIAL_VERSION_KEY]):
+        return False
+    request.environ[CREDENTIAL_VERSION_KEY] = credential_version({**config, **changes})
+    return True
 
 
 def login_required(f):
@@ -32,6 +46,23 @@ def login_required(f):
         return f(*args, **kwargs)
 
     return wrapped
+
+
+def json_object_body(*, optional=False, force=False, require_content_type=False):
+    """Pass a validated JSON object to a route, preserving bodyless commands."""
+    def decorate(view):
+        @functools.wraps(view)
+        def wrapped(*args, **kwargs):
+            if require_content_type and not request.is_json and not request.get_data():
+                return _json_error("Content-Type application/json required", 415)
+            data = request.get_json(force=force, silent=True)
+            if data is None and optional and not request.get_data():
+                data = {}
+            if not isinstance(data, dict):
+                return _json_error("JSON object required", 400)
+            return view(data, *args, **kwargs)
+        return wrapped
+    return decorate
 
 
 def _json_success(data=None, **kwargs):

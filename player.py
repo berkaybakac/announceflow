@@ -8,6 +8,7 @@ import re
 import os
 import logging
 import subprocess
+import signal
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -74,6 +75,19 @@ def _alsa_card_name(device: str, cards_text: str) -> str:
 
 AUDIO_BACKEND = _detect_backend()
 logger.info(f"Audio backend: {AUDIO_BACKEND}")
+
+
+def _spawn_mpg123(args):
+    # systemd can signal the whole cgroup in either order. Inherit a blocked
+    # SIGTERM in the decoder; the parent stops it with kill() after saving intent.
+    # Avoid preexec_fn, which is unsafe in a multithreaded process.
+    if not hasattr(signal, "pthread_sigmask"):
+        return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
 class AudioPlayer:
@@ -227,6 +241,8 @@ class AudioPlayer:
             result = subprocess.run(
                 [
                     "ffprobe",
+                    "-protocol_whitelist",
+                    "file",
                     "-v",
                     "error",
                     "-select_streams",
@@ -271,6 +287,8 @@ class AudioPlayer:
             result = subprocess.run(
                 [
                     "ffmpeg",
+                    "-protocol_whitelist",
+                    "file",
                     "-y",
                     "-i",
                     file_path,
@@ -575,9 +593,7 @@ class AudioPlayer:
                     args.extend(["-a", device])
                 args.append(file_path)
 
-                proc = subprocess.Popen(
-                    args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
+                proc = _spawn_mpg123(args)
 
                 # Invalid ALSA device/card usually exits immediately; fallback to next candidate
                 time.sleep(0.12)

@@ -5,9 +5,8 @@ Flask web server with API endpoints for management.
 import os
 import logging
 import secrets
-import re
+import threading
 from werkzeug.security import generate_password_hash
-import json
 import shutil
 import time
 from datetime import datetime
@@ -20,7 +19,6 @@ from flask import (
     url_for,
     flash,
     session,
-    jsonify,
     g,
 )
 
@@ -28,11 +26,12 @@ import database as db
 from player import get_player
 from scheduler import get_scheduler
 from logger import log_web
-from services.config_service import load_config, save_config, load_dotenv_if_present
+from services.config_service import DEFAULTS, load_config, save_config, load_dotenv_if_present
 from services.admin_credentials import (
-    is_installation_password, password_matches, validate_new_admin_password,
+    credential_version, is_installation_password, password_matches, validate_new_admin_password,
 )
 from services.release_service import load_release_stamp
+from utils.helpers import CREDENTIAL_VERSION_KEY, login_required, save_session_credentials
 from utils.time_utils import parse_storage_datetime_to_local
 
 app = Flask(__name__)
@@ -43,17 +42,18 @@ logger = logging.getLogger(__name__)
 def _resolve_secret_key() -> str:
     """Resolve Flask secret key from env/config, else auto-generate and persist."""
     env_key = os.environ.get("FLASK_SECRET_KEY")
-    if env_key:
+    if env_key and len(env_key.strip()) >= 16:
         return env_key
+    if env_key:
+        logger.warning("FLASK_SECRET_KEY is too short. Using the installation signing key.")
 
     config = load_config()
     config_key = config.get("flask_secret_key")
-    if isinstance(config_key, str) and len(config_key) >= 16:
+    if isinstance(config_key, str) and len(config_key.strip()) >= 16:
         return config_key
 
     generated = secrets.token_hex(32)
-    config["flask_secret_key"] = generated
-    if save_config(config):
+    if save_config({"flask_secret_key": generated}):
         logging.getLogger(__name__).info(
             "flask_secret_key otomatik üretildi ve config.json içine kaydedildi."
         )
@@ -69,15 +69,35 @@ def _resolve_secret_key() -> str:
     return generated
 
 
-# Invalidate sessions issued under the shared-credential policy, including agent cookies.
-app.session_interface = SecureCookieSessionInterface()
-app.session_interface.salt = "announceflow-panel-session-v2"
+class CredentialSessionInterface(SecureCookieSessionInterface):
+    def get_signing_serializer(self, app):
+        serializer = super().get_signing_serializer(app)
+        if serializer is not None:
+            # Keep the version read at request entry even if a concurrent reset
+            # occurs before this response writes its cookie.
+            if CREDENTIAL_VERSION_KEY not in request.environ:
+                request.environ[CREDENTIAL_VERSION_KEY] = credential_version(load_config())
+            version = request.environ[CREDENTIAL_VERSION_KEY]
+            serializer.salt = f"announceflow-panel-v3-{version}".encode()
+        return serializer
+
+    def get_cookie_secure(self, app):
+        return request.is_secure or super().get_cookie_secure(app)
+
+
+app.session_interface = CredentialSessionInterface()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 app.secret_key = _resolve_secret_key()
 
 PROVISION_COMMAND = "python3 scripts/reset_admin_password.py --username '<panel-user>'"
 _boot_config = load_config()
 if not _boot_config.get("admin_username") or not is_installation_password(_boot_config.get("admin_password")):
     logger.warning("Admin login requires local provisioning. Run %s and restart AnnounceFlow.", PROVISION_COMMAND)
+upload_limit = _boot_config["max_content_length"]
+if type(upload_limit) is not int or upload_limit <= 0:
+    logger.warning("Invalid max_content_length. Using the default upload limit.")
+    upload_limit = DEFAULTS["max_content_length"]
+app.config["MAX_CONTENT_LENGTH"] = upload_limit
 MEDIA_FOLDER = str(_boot_config.get("media_folder", "media")).strip() or "media"
 
 # Ensure media directories exist
@@ -109,13 +129,23 @@ def _log_slow_request(response):
     return response
 
 
-# ============ HELPERS ============
+# Reserve attempts before password verification so parallel requests share the budget.
+LOGIN_LIMIT = 10
+LOGIN_WINDOW = 60
+_login_attempts = {}
+_login_lock = threading.Lock()
 
-# Helper functions moved to utils/helpers.py (avoid circular imports)
-from utils.helpers import login_required
 
-
-# ============ AUTH HELPERS ============
+def _allow_login(address):
+    now = time.monotonic()
+    with _login_lock:
+        for key in [key for key, (_, expiry) in _login_attempts.items() if expiry <= now]:
+            del _login_attempts[key]
+        count, expiry = _login_attempts.get(address, (0, now + LOGIN_WINDOW))
+        if count >= LOGIN_LIMIT:
+            return False
+        _login_attempts[address] = (count + 1, expiry)
+        return True
 
 
 def _is_recovery_login(username: str, password: str, config: dict) -> bool:
@@ -140,6 +170,11 @@ def login():
     valid_pass = config.get("admin_password")
     needs_setup = not valid_user or not is_installation_password(valid_pass)
     if request.method == "POST":
+        address = request.remote_addr or "-"
+        if not _allow_login(address):
+            flash("Çok fazla giriş denemesi. Bir dakika sonra tekrar deneyin.", "error")
+            page = render_template("login.html", needs_setup=needs_setup, provision_command=PROVISION_COMMAND)
+            return page, 429, {"Retry-After": str(LOGIN_WINDOW)}
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
 
@@ -149,14 +184,15 @@ def login():
             needs_setup = True
             logger.warning("Retired admin credential rejected. Run %s and restart AnnounceFlow.", PROVISION_COMMAND)
 
-        if not needs_setup and matches_admin:
+        recovery_login = not needs_setup and not matches_admin and _is_recovery_login(username, password, config)
+        if not needs_setup and (matches_admin or recovery_login):
+            with _login_lock:
+                _login_attempts.pop(address, None)
             session.clear()
             session["logged_in"] = True
-            log_web("login", {"username": username})
-            return redirect(url_for("index"))
-        elif not needs_setup and _is_recovery_login(username, password, config):
-            session.clear()
-            session["logged_in"] = True
+            if matches_admin:
+                log_web("login", {"username": username})
+                return redirect(url_for("index"))
             session["force_password_change"] = True
             log_web("admin_recovery_login", {"username": username})
             logger.warning("Emergency admin recovery used for username=%r", username)
@@ -166,24 +202,17 @@ def login():
             )
             return redirect(url_for("change_password"))
         else:
-            attempted_username = username
-            forwarded_for = request.headers.get("X-Forwarded-For", "")
-            remote_addr = (
-                forwarded_for.split(",")[0].strip()
-                if forwarded_for
-                else (request.remote_addr or "-")
-            )
             log_web(
                 "login_failed",
                 {
-                    "username": attempted_username,
-                    "remote_addr": remote_addr,
+                    "username": username,
+                    "remote_addr": address,
                 },
             )
             logger.warning(
                 "Login failed for username=%r remote_addr=%s",
-                attempted_username,
-                remote_addr,
+                username,
+                address,
             )
             flash("Hatalı kullanıcı adı veya şifre!", "error")
 
@@ -196,19 +225,19 @@ def change_password():
     if request.method == "POST":
         password = request.form.get("password")
         password_confirm = request.form.get("password_confirm")
-        if not password or len(password) < 6:
-            flash("Şifre en az 6 karakter olmalıdır!", "error")
-        elif password != password_confirm:
+        if password != password_confirm:
             flash("Şifreler eşleşmiyor!", "error")
         else:
             config = load_config()
             try:
                 validate_new_admin_password(password, config)
             except ValueError:
-                flash("Kuruluma özel, kurtarma şifresinden farklı bir şifre seçin.", "error")
+                flash("Kurtarma şifresinden farklı, kuruluma özel en az 8 karakterli bir şifre seçin.", "error")
                 return render_template("change_password.html")
-            config["admin_password"] = generate_password_hash(password)
-            if not save_config(config):
+            changes = {"admin_password": generate_password_hash(password)}
+            if session.get("force_password_change"):
+                changes.update(admin_recovery_enabled=False, admin_recovery_password=None)
+            if not save_session_credentials(config, changes):
                 flash("Şifre kaydedilemedi. Lütfen tekrar deneyin.", "error")
                 return render_template("change_password.html")
             session.pop("force_password_change", None)
@@ -219,8 +248,7 @@ def change_password():
 
 @app.route("/logout")
 def logout():
-    session.pop("force_password_change", None)
-    session.pop("logged_in", None)
+    session.clear()
     return redirect(url_for("login"))
 
 
@@ -519,6 +547,6 @@ def settings():
 
 # ============ BLUEPRINT REGISTRATION ============
 
-from routes import register_blueprints
+from routes import register_blueprints  # noqa: E402 (after app configuration)
 
 register_blueprints(app)

@@ -13,6 +13,8 @@ import threading
 import logging
 from typing import Any, Optional
 
+from services.admin_credentials import credential_version
+
 logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +26,7 @@ DEFAULTS = {
     "admin_recovery_enabled": False,
     "database_path": "announceflow.db",
     "media_folder": "media",
+    "max_content_length": 200 * 1024 * 1024,
     "web_port": 5001,
     "scheduler_interval_seconds": 10,
     "working_hours_enabled": False,
@@ -52,15 +55,20 @@ class ConfigService:
         return cls._instance
 
     def _ensure_loaded(self):
-        """Lazy load config on first access."""
-        if self._initialized:
-            return
-
+        """Load on first access or after a local provisioning tool replaces the file."""
         load_dotenv_if_present()
 
         # Find config.json relative to project root
         self._config_path = os.path.join(_PROJECT_ROOT, "config.json")
 
+        try:
+            stat = os.stat(self._config_path)
+            revision = (stat.st_ino, stat.st_mtime_ns)
+        except FileNotFoundError:
+            revision = None
+        if self._initialized and self._revision == revision:
+            return
+        self._revision = revision
         self._config = dict(DEFAULTS)  # Start with defaults
 
         if os.path.exists(self._config_path):
@@ -74,6 +82,7 @@ class ConfigService:
         else:
             logger.warning(f"Config not found at {self._config_path}, using defaults")
 
+        self._disk_config = self._config.copy()
         self._apply_env_overrides()
         # Older installations could set only the password and inherit this account name.
         if self._config.get("admin_password") and "admin_username" not in self._config:
@@ -99,10 +108,6 @@ class ConfigService:
         if env_scheduler_interval is not None:
             self._config["scheduler_interval_seconds"] = env_scheduler_interval
 
-        env_secret = _first_non_empty_env("FLASK_SECRET_KEY")
-        if env_secret:
-            self._config["flask_secret_key"] = env_secret
-
         env_admin_user = _first_non_empty_env(
             "ANNOUNCEFLOW_ADMIN_USERNAME", "ADMIN_USERNAME"
         )
@@ -117,11 +122,7 @@ class ConfigService:
 
     def get(self, key: str, default: Any = None) -> Any:
         """Get config value with fallback."""
-        self._ensure_loaded()
-        # Priority: config file > DEFAULTS > provided default
-        if key in self._config:
-            return self._config[key]
-        return default
+        return self.get_all().get(key, default)
 
     def set(self, key: str, value: Any) -> bool:
         """Set config value with atomic write."""
@@ -129,17 +130,24 @@ class ConfigService:
 
     def get_all(self) -> dict:
         """Get all config values."""
-        self._ensure_loaded()
-        return dict(self._config)
-
-    def update_all(self, config_dict: dict) -> bool:
-        """Update multiple config values at once with atomic write."""
-        self._ensure_loaded()
         with self._write_lock:
-            updated = {**self._config, **config_dict}
+            self._ensure_loaded()
+            return dict(self._config)
+
+    def update_all(self, config_dict: dict, expected_version=None) -> bool:
+        """Update multiple config values at once with atomic write."""
+        with self._write_lock:
+            self._ensure_loaded()
+            if expected_version is not None and credential_version(self._config) != expected_version:
+                return False
+            # Persist only explicit edits, keeping environment overrides in memory.
+            # Older callers may pass an entire load_config() snapshot.
+            edits = {k: v for k, v in config_dict.items() if k not in self._config or self._config[k] != v}
+            updated = {**self._disk_config, **edits}
             if not self._save(updated):
                 return False
-            self._config = updated
+            self._disk_config = updated
+            self._config.update(edits)
             return True
 
     def _save(self, updated: dict) -> bool:
@@ -155,9 +163,12 @@ class ConfigService:
 
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(updated, f, indent=4, ensure_ascii=False)
+                f.flush()
+                stat = os.fstat(f.fileno())
 
             # Atomic rename (POSIX) or replace (Windows)
             os.replace(temp_path, self._config_path)
+            self._revision = (stat.st_ino, stat.st_mtime_ns)
             logger.info(f"Config saved to {self._config_path}")
             return True
 
@@ -173,8 +184,9 @@ class ConfigService:
 
     def reload(self):
         """Force reload from disk."""
-        self._initialized = False
-        self._ensure_loaded()
+        with self._write_lock:
+            self._initialized = False
+            self._ensure_loaded()
 
 
 def get_config() -> ConfigService:

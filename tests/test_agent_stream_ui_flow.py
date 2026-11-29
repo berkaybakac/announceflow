@@ -7,7 +7,6 @@ tkinter is mocked at module level since it may not be available in CI/test envs.
 """
 import os
 import sys
-import types
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -64,7 +63,7 @@ def _import_agent():
 class TestBtnConfigs:
     def test_stream_buttons_present(self):
         """btn_configs in show_main_frame includes stream start/stop buttons."""
-        agent_mod = _import_agent()
+        _import_agent()
         source_path = os.path.join(
             os.path.dirname(__file__), "..", "agent", "agent.py"
         )

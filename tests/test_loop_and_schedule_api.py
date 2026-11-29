@@ -8,12 +8,9 @@ Categories per section: happy | error | edge | security
 """
 import os
 import platform
-import sqlite3
 import tempfile
-import threading
-import time
 import unittest
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import database as db
 from database.media_repository import MediaRepository

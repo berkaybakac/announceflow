@@ -22,7 +22,7 @@ How to diagnose "schedule never played":
     Search 'one_time_schedule_clock_skew_negative' → NTP backward sync?
 """
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock
 
 import pytest
 

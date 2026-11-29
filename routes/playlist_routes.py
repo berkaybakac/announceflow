@@ -4,11 +4,12 @@ API endpoints for playlist management.
 """
 import logging
 import threading
-from flask import Blueprint, request
+from flask import Blueprint
 import database as db
 from player import get_player
 from services.stream_service import get_stream_service
 from utils.helpers import (
+    json_object_body,
     login_required,
     _json_success,
     _json_error,
@@ -34,13 +35,13 @@ def _reject_if_stream_active():
 
 @playlist_bp.route("/api/playlist/set", methods=["POST"])
 @login_required
-def api_playlist_set():
+@json_object_body(require_content_type=True)
+def api_playlist_set(data):
     """Set a playlist of media files."""
     blocked = _reject_if_stream_active()
     if blocked:
         return blocked
 
-    data = request.get_json() or {}
     media_ids = data.get("media_ids", [])
     loop = data.get("loop", True)
     shuffle = data.get("shuffle", False)
@@ -116,7 +117,8 @@ def api_playlist_stop():
 
 @playlist_bp.route("/api/playlist/start-all", methods=["POST"])
 @login_required
-def api_playlist_start_all():
+@json_object_body(optional=True, force=True)
+def api_playlist_start_all(data):
     """Start playlist with ALL music files in library (loop mode)."""
     blocked = _reject_if_outside_working_hours()
     if blocked:
@@ -139,7 +141,6 @@ def api_playlist_start_all():
         file_paths = [f["filepath"] for f in music_files]
 
         # Set playlist and start playing (loop=True)
-        data = request.get_json(force=True, silent=True) or {}
         shuffle = data.get("shuffle", False)
         player = get_player()
         player.set_playlist(file_paths, loop=True, shuffle=shuffle)

@@ -226,13 +226,11 @@ def main():
 
     # Signal handlers
     def graceful_exit(signum, frame):
-        logger.info("Kapatma sinyali alındı. Sistem durduruluyor...")
         signal_name = "SIGINT" if signum == signal.SIGINT else "SIGTERM"
 
-        # systemd (KillMode=control-group) SIGTERMs mpg123 together with us;
-        # without this the monitor treats that as a track end and starts the
-        # next track mid-shutdown. Memory-only: the saved intent is untouched.
+        # The decoder defers SIGTERM. Disable advance before killing it.
         player.apply_playlist_state(runtime_active=False)
+        logger.info("Kapatma sinyali alındı. Sistem durduruluyor...")
 
         # Log playlist session summary before shutdown
         player.log_session_summary()
@@ -295,6 +293,8 @@ def main():
                 port=web_port,
                 threads=16,
                 connection_limit=200,
+                # Waitress rejects at the threshold; Flask permits the exact limit.
+                max_request_body_size=app.config["MAX_CONTENT_LENGTH"] + 1,
                 channel_timeout=10,
                 _quiet=True,
             )

@@ -1,6 +1,7 @@
 """
 Media files repository for CRUD operations.
 """
+from contextlib import closing
 from typing import Optional, List, Dict, Any
 from .base_repository import BaseRepository
 
@@ -12,19 +13,15 @@ class MediaRepository(BaseRepository):
         self, filename: str, filepath: str, media_type: str, duration_seconds: int = 0
     ) -> int:
         """Add a new media file to the database."""
-        conn = self.get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO media_files (filename, filepath, media_type, duration_seconds)
-            VALUES (?, ?, ?, ?)
-        """,
-            (filename, filepath, media_type, duration_seconds),
-        )
-        media_id = cursor.lastrowid or 0
-        conn.commit()
-        conn.close()
-        return media_id
+        with closing(self.get_connection()) as conn, conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO media_files (filename, filepath, media_type, duration_seconds)
+                VALUES (?, ?, ?, ?)
+                """,
+                (filename, filepath, media_type, duration_seconds),
+            )
+            return cursor.lastrowid
 
     def get_all_media_files(
         self, media_type: Optional[str] = None

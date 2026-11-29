@@ -15,7 +15,7 @@ from services.schedule_conflict_service import (
     resolve_duration_seconds,
 )
 from services.slot_map_service import get_day_slots, get_week_slots
-from utils.helpers import login_required, _flash_redirect
+from utils.helpers import json_object_body, login_required, _flash_redirect
 from utils.time_utils import (
     get_app_timezone_name,
     now_local,
@@ -160,9 +160,9 @@ def api_delete_one_time(schedule_id):
 
 @schedule_bp.route("/api/schedules/one-time/delete-batch", methods=["POST"])
 @login_required
-def api_delete_one_time_batch():
+@json_object_body()
+def api_delete_one_time_batch(data):
     """Delete multiple one-time schedules by IDs."""
-    data = request.get_json(silent=True) or {}
     raw_ids = data.get("ids", [])
 
     if not isinstance(raw_ids, list):
@@ -218,7 +218,8 @@ def api_add_recurring():
     except (json.JSONDecodeError, ValueError):
         days = []
 
-    if not media_id or not days:
+    if (not media_id or not isinstance(days, list) or not days
+            or any(type(day) is not int or not 0 <= day <= 6 for day in days)):
         return _flash_redirect(
             "Dosya ve günler gerekli", "error", "recurring_schedules"
         )
@@ -402,9 +403,9 @@ def api_delete_recurring(schedule_id):
 
 @schedule_bp.route("/api/schedules/recurring/delete-batch", methods=["POST"])
 @login_required
-def api_delete_recurring_batch():
+@json_object_body()
+def api_delete_recurring_batch(data):
     """Delete multiple recurring schedules by IDs."""
-    data = request.get_json(silent=True) or {}
     raw_ids = data.get("ids", [])
 
     if not isinstance(raw_ids, list):
