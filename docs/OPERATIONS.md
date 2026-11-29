@@ -12,36 +12,44 @@ Run [deploy.sh](../deploy.sh) from the repository root. Export `PI_HOST` as the 
 | `field-update` | Update an installed site and preserve its content | `DEPLOY_PROFILE=field-update ./deploy.sh "$PI_HOST"` |
 | `clean-delivery` | Prepare hardware for a handoff that calls for erasing content | `DEPLOY_PROFILE=clean-delivery ./deploy.sh "$PI_HOST"` |
 
-All profiles exclude `.env`, `config.json`, logs and database files matching `*.db` from rsync. **Field updates** also exclude media, runtime state, prayer and district caches and SQLite sidecars. Once the service starts it can migrate the database and backfill missing media durations. **Clean delivery deletes** the contents of the target’s media, logs and runtime directories and its top-level `*.db` files. Existing configuration and credentials survive that content wipe. [Profile tests](../tests/test_deploy_profiles.py) · [Database upgrade fixtures](../tests/test_db_upgrade_from_old_versions.py)
+All profiles exclude `.env`, `config.json`, logs and database files matching `*.db` from rsync. **Field updates** also exclude media, runtime state, prayer and district caches and SQLite sidecars. Once the service starts it can migrate the database and backfill missing media durations. **Clean delivery stops the installed service before erasing content.** It clears the target’s media, logs and runtime directories, top-level SQLite databases and their WAL, SHM and rollback-journal files, and the prayer and district caches. If the service cannot be stopped, the wipe aborts. Existing configuration and credentials survive that content wipe. [Profile tests](../tests/test_deploy_profiles.py) · [Database upgrade fixtures](../tests/test_db_upgrade_from_old_versions.py)
 
 The script multiplexes SSH connections, syncs from the working directory and separately transfers a release stamp and service file. The stamp records the commit, nearest tag, branch and UTC deploy time. The script provisions a Flask session secret in `.env` if the entry is absent and sets file mode 600. It installs Pi-filtered Python requirements and configures persistent journald with `SystemMaxUse=200M` if the configuration marker is absent.
 
 Standard and clean deployments install OS audio packages and install and enable the systemd unit by default. The unit runs the service under the deployment account with audio group access, control-group cleanup and `Restart=always` after ten seconds. A field update skips OS package and unit installation by default. It sends SIGTERM to the matching application process, if present, and relies on the existing supervisor to restart it. To install a revised unit during a field update, set `DEPLOY_INSTALL_SYSTEMD_SERVICE=1`. The separate package switch is `DEPLOY_INSTALL_SYSTEM_DEPS=1`.
 
-**Verify the running installation.** The deploy probe tries `/api/health` up to 15 times, waiting two seconds between attempts. HTTP 200 with `status=ok` passes. Check the printed player backend and `scheduler.running` separately, then check audible output at the intended jack. The probe reads `web_port` in `config.json`, defaulting to 5001. When using the deployment probe, set `web_port` in `config.json` to match any `ANNOUNCEFLOW_WEB_PORT` override.
+**Verify the running installation.** The deploy probe tries `/api/health` up to 15 times, waiting two seconds between attempts. It requires HTTP 200 and `status=ok`. A release that reports `scheduler.running` must return `true`. Older releases can omit that field. Check the printed backend and verify audible output at the intended jack. The probe reads `web_port` in `config.json`, defaulting to 5001. When using the deployment probe, set `web_port` in `config.json` to match any `ANNOUNCEFLOW_WEB_PORT` override.
 
 ## Windows release and distribution
 
-1. Commit and test the release revision. A push to `main` builds the Windows EXE and runs its packaged self-test. A `v*` tag builds and self-tests a version-stamped EXE and attaches it to a GitHub Release. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Release workflow](../.github/workflows/release-windows-agent.yml)
+1. Commit and test the release revision. A push to `main` builds the Windows EXE and requires exit code zero and a `RESULT=PASS` line from its packaged self-test. A `v*` tag builds and self-tests a version-stamped EXE and attaches it to a GitHub Release. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Release workflow](../.github/workflows/release-windows-agent.yml)
 2. In the checkout you deploy from, place the tagged release asset `AnnounceFlowAgent.exe` at `agent/releases/AnnounceFlowAgent.exe`. The Settings page looks for that exact path. Use `field-update` for an installed site.
 3. Sign in to `http://<device-host>:5001` (or the configured port), open Settings and verify the agent download. The panel serves the staged Windows agent.
 4. On first connection, enter the full installation URL, including the port. The agent reads `agent_config.local.json` in its working directory, falling back to `agent_config.json`, and saves changes to `agent_config.local.json`. LAN discovery can find a candidate when hostname resolution fails and checks the expected installation identity when known. Remembered credentials use the OS keyring when available and can fall back to local JSON. Closing the desktop window stops its sender and exits.
 
+## Network trust boundary
+
+Use AnnounceFlow on a trusted LAN only. The panel binds to every IPv4 interface by default and serves plain HTTP. Credentials and session cookies travel in cleartext on this connection. Limit inbound TCP on the panel port (default 5001) to operator and agent hosts using the device or network firewall. For a local quick start, allow loopback only. Keep the development debugger off on a shared LAN.
+
+The stream receiver accepts unauthenticated UDP audio on its configured port (default 5800) and unauthenticated telemetry on the next port (default 5801). Allow both UDP ports only from authorized sender hosts. The public health endpoint intentionally discloses installation identity for agent discovery, including a site label or hostname. Use a neutral label. Browser writes rely on the signed session cookie with `HttpOnly` and `SameSite=Lax`. The panel sets `Secure` when the request scheme is HTTPS. Forms have no CSRF tokens.
+
 ## Configuration and access
 
-The panel ships without default credentials. Each installation provisions its own admin identity, and protected routes use a signed session. Use the installation’s trusted LAN or private network to reach it. The unauthenticated health response can expose the site label, device name or hostname. Configure a neutral site label and keep the endpoint on the trusted installation network. The application can generate a session key when one is absent. Use private local `config.json` and `.env` files for installation settings.
+Each installation provisions its own admin credentials. Keep installation settings in private local `config.json` and `.env` files. The service generates and persists a signing key when it needs one.
 
 | Setting | Effect |
 | --- | --- |
-| `FLASK_SECRET_KEY` | Session signing key |
+| `FLASK_SECRET_KEY` | Session signing key, at least 16 characters. A shorter override logs a warning and falls back to the installation key. |
 | `ANNOUNCEFLOW_WEB_PORT` | Serve on this port. If the requested port is busy, startup tries 5001 when available. |
+| `max_content_length` (config.json) | Maximum request body in bytes. Default 209715200 (200 MiB), including multipart overhead. Restart to apply. |
+| `ANNOUNCEFLOW_STREAM_UDP_FIFO` | FFmpeg UDP buffer capacity in 188-byte units. Default 22310, about 4 MiB. Positive overrides are honored. |
 | `ANNOUNCEFLOW_MEDIA_FOLDER` | Override the media directory |
 | `ANNOUNCEFLOW_SCHEDULER_INTERVAL_SECONDS` | Override the scheduler tick interval |
 | `ANNOUNCEFLOW_ALSA_DEVICE`, `ANNOUNCEFLOW_ALSA_CARD` | Prefer a device for playback or a card for playback and mixer control |
 | `ANNOUNCEFLOW_LOG_DIR` | Directory for event and receiver output |
 | `ANNOUNCEFLOW_APP_LOG_FILE` | Path to the application log, default `announceflow.log` |
 
-**Provision the panel before first use.** In the installation directory, run the following command as the service account, substituting the intended panel username. It prompts twice, creates a missing `config.json`, and atomically writes a salted password hash. On an installed service, stop AnnounceFlow before editing the configuration so a running writer cannot overwrite it. Restart the service and verify login from a new browser session.
+**Provision the panel before first use.** In the installation directory, run the following command as the service account, substituting the intended panel username. New admin and recovery passwords must contain at least eight characters. The command prompts twice, creates a missing `config.json`, and atomically writes a salted password hash. On an installed service, stop AnnounceFlow before editing the configuration so a running writer cannot overwrite it. Restart the service and verify login from a new browser session.
 
 ```bash
 sudo systemctl stop announceflow
@@ -49,7 +57,7 @@ python3 scripts/reset_admin_password.py --username '<panel-user>'
 sudo systemctl start announceflow
 ```
 
-Alternatively, set `ANNOUNCEFLOW_ADMIN_USERNAME` and `ANNOUNCEFLOW_ADMIN_PASSWORD` privately in the service environment or local `.env`. The legacy names are `ADMIN_USERNAME` and `ADMIN_PASSWORD`. These override the corresponding config values at startup. Sites using a password override must change that override to make a password change survive a restart.
+Alternatively, set `ANNOUNCEFLOW_ADMIN_USERNAME` and `ANNOUNCEFLOW_ADMIN_PASSWORD` privately in the service environment or local `.env`. The legacy names are `ADMIN_USERNAME` and `ADMIN_PASSWORD`. These override the corresponding config values at startup. Routine settings writes keep environment credentials out of the file. Sites using a password override must change that override to make a password change survive a restart.
 
 **Field upgrades.** Playback, scheduling and the health check can start before panel provisioning. Upgrading from the previous credential policy invalidates existing panel and agent sessions. Sign in again with the site's current credentials. Existing installation-specific plaintext passwords and Werkzeug hashes remain valid, including older password-only configurations that inherited the admin account name. For missing or retired credentials, follow the local provisioning command displayed on the login page. If a stored hash corresponds to a retired password, the prompt appears when that password is entered.
 
@@ -59,13 +67,13 @@ Alternatively, set `ANNOUNCEFLOW_ADMIN_USERNAME` and `ANNOUNCEFLOW_ADMIN_PASSWOR
 python3 scripts/reset_admin_password.py --recovery --username '<recovery-user>'
 ```
 
-Recovery uses the normal login form. It opens a restricted session that can change the admin password. The admin username and password stay in effect until the new password is saved. A recovery password matching the current admin password cannot open a recovery session.
+Recovery uses the normal login form. It opens a restricted session that can change the admin password. The admin username and password stay in effect until the new password is saved. Saving the new password disables recovery and removes its password. Provision it again from the shell for another use. A successful credential change invalidates all previously issued sessions. The browser completing a web change receives a new cookie. Login allows ten attempts per client address in a 60-second window. Success clears that address’s counter. Further attempts during a full window return HTTP 429.
 
 **Rollback on an installed device.** Before starting an older binary, provision an installation-specific admin password, explicitly set `admin_recovery_enabled` to `false` in the retained config, and rotate the effective Flask signing key. Older versions supply their own defaults for missing keys and can accept old session cookies again. The previous panel understands the provisioned Werkzeug hash. Restore the installer expected by the previous download route if that release must serve downloads. A downgraded Windows agent reads its older settings file and may need the installation URL entered again.
 
 ## Read a field dump
 
-From the repository root, export `PI_USER` as the device SSH account and collect a private support snapshot. The collector reads the live database through SQLite’s backup API, creates a temporary backup on the Pi, transfers it and deletes the temporary copy after a successful transfer. It copies logs and the release stamp and excludes `config.json` and `.env`. Keep raw dumps private. Device names, network identifiers, media names and operator activity can appear in both logs and the database.
+From the repository root, export `PI_USER` as the device SSH account and collect a private support snapshot. The collector reads the live database through SQLite’s backup API, creates a private temporary database on the Pi and streams it over SSH. The remote shell removes the backup on exit, including transfer failures. The collector replaces the local snapshot only after the stream succeeds. It copies logs and the release stamp and excludes `config.json` and `.env`. Keep raw dumps private. Device names, network identifiers, media names and operator activity can appear in both logs and the database.
 
 ```bash
 scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"

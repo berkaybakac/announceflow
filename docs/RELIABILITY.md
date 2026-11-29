@@ -22,7 +22,7 @@ For local music, mpg123 tries the configured ALSA device and card, then `plughw:
 
 ## Live audio and receiver recovery
 
-The Windows sender’s default audio payload is 735 mono 16-bit frames, or 1,470 bytes. It can resample a device with a different capture rate to the receiver’s 44.1 kHz format. The Pi passes `ANNOUNCEFLOW_STREAM_UDP_FIFO` directly to FFmpeg’s UDP `fifo_size`. The application default, 4,194,304 units of 188 bytes, represents 752 MiB of FIFO capacity. Check the option’s unit on the installed build with `ffmpeg -hide_banner -h protocol=udp`.
+The Windows sender’s default audio payload is 735 mono 16-bit frames, or 1,470 bytes. It can resample a device with a different capture rate to the receiver’s 44.1 kHz format. The Pi passes `ANNOUNCEFLOW_STREAM_UDP_FIFO` directly to FFmpeg’s UDP `fifo_size`. The application default, 22,310 units of 188 bytes, represents about 4 MiB of FIFO capacity. Check the option’s unit on the installed build with `ffmpeg -hide_banner -h protocol=udp`.
 
 The receiver inherits the stream correlation ID or generates `local-{pid}-{epoch_ms}`. Each receiver summary includes duration, ALSA xruns (buffer underruns or overruns), UDP overruns, demux and connection errors, and a flag for a timeout draining FFmpeg stderr. The alert panel evaluates selected receiver death, exit, drain-timeout, ALSA, UDP and recovery dry-run events. Detecting an unexpected receiver death clears ownership and reports an error. [Receiver](../_stream_receiver.py) · [Alert rules](../services/audio_alert_service.py)
 

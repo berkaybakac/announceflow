@@ -2,7 +2,7 @@
 
 The Pi serves the panel and the Flask blueprint paths below on the same origin. `GET /api/health` is public so the agent can identify an installation before login. Its identity response can expose a configured site label, device name or hostname. Keep the endpoint on the trusted installation network and configure a neutral site label. All other API endpoints and the agent download require a signed panel session. Protected requests redirect to login if unauthenticated, or to the password-change page when the session requires it.
 
-`POST /login` accepts form fields `username` and `password`. A successful admin login redirects to `/`. A separately provisioned recovery login redirects to `/change-password` and grants access only to password change and logout among the protected operations. Failed login renders the login page with HTTP 200. The panel requires installation-specific credentials and displays the local provisioning command until they are set. Recovery is disabled by default. The change to per-installation credentials invalidates sessions issued under the previous policy, including saved agent sessions. [Provisioning and rollback](OPERATIONS.md#configuration-and-access)
+`POST /login` accepts form fields `username` and `password`. A successful admin login redirects to `/`. A separately provisioned recovery login redirects to `/change-password` and grants access only to password change and logout among the protected operations. An incorrect login renders the login page with HTTP 200. After ten attempts in a 60-second window, further attempts from the same peer address return HTTP 429 with a retry interval. Success clears the counter. The panel requires installation-specific credentials and displays the local provisioning command until they are set. Recovery is disabled by default. Credential changes invalidate existing browser and agent cookies. The initiating browser receives a fresh cookie after a successful change. A completed recovery reset consumes the recovery credential. New passwords require at least eight characters. [Provisioning and rollback](OPERATIONS.md#configuration-and-access)
 
 Playback and batch actions that take a body use JSON. Schedule creation and settings take form fields and usually redirect back to a panel page. Upload uses multipart form data. Braces in paths stand for integer IDs.
 
@@ -21,6 +21,8 @@ Playback and batch actions that take a body use JSON. Schedule creation and sett
 
 An announcement may temporarily use the last nonzero volume while the saved volume is muted. A new operator volume command cancels that override.
 
+JSON request bodies must be objects. Arrays, scalars, JSON null and malformed JSON return HTTP 400. Stream commands and playlist start-all still accept an empty request.
+
 ## Playlists and media
 
 | Method | Path | Request and result |
@@ -31,8 +33,8 @@ An announcement may temporarily use the last nonzero volume while the saved volu
 | POST | `/api/playlist/stop` | Stop the playlist, clear the runtime list and save the stopped state. |
 | POST | `/api/playlist/start-all` | Loop all music in the library. Accepts optional `shuffle`. A concurrent start-all request can return `reason: busy`. |
 | GET | `/api/media/music` | Return the music catalog as `files` and `count`. |
-| POST | `/api/media/upload` | Multipart `file` and `media_type` (`music` by default, or `announcement`). Probes audio and guards repeat submissions for 15 seconds. The panel redirects to the library. Send `X-Requested-With: XMLHttpRequest` for JSON. |
-| POST or DELETE | `/api/media/{media_id}/delete` | Remove the media file and catalog entry. |
+| POST | `/api/media/upload` | Multipart `file` and `media_type` (`music` by default, or `announcement`). The request limit defaults to 200 MiB including multipart overhead (HTTP 413). Audio probes and conversion use local files only. Concurrent names get unique paths and failed catalog writes discard the output. Duplicate submissions are guarded for 15 seconds. The panel redirects to the library. Send `X-Requested-With: XMLHttpRequest` for JSON. |
+| POST or DELETE | `/api/media/{media_id}/delete` | Remove the media file and catalog entry. A stored path resolving outside the media root returns HTTP 400 and retains the entry. |
 | POST | `/api/media/delete-batch` | Remove selected media using a JSON array in the `ids` field. |
 
 ## Scheduling
@@ -45,7 +47,7 @@ The panel uses local dates and 24-hour times. Schedule conversion uses `ANNOUNCE
 | POST | `/api/schedules/one-time/{schedule_id}/cancel` | Mark the schedule cancelled, keeping its record. |
 | POST or DELETE | `/api/schedules/one-time/{schedule_id}/delete` | Delete the one-time schedule. |
 | POST | `/api/schedules/one-time/delete-batch` | Delete one-time schedules using JSON `ids`. |
-| POST | `/api/schedules/recurring` | Form fields `media_id`, `days_of_week` (JSON array of weekdays, Monday = 0), optional `reason`, and the timing fields below. |
+| POST | `/api/schedules/recurring` | Form fields `media_id`, `days_of_week` (nonempty JSON array of integers, Monday = 0 through Sunday = 6), optional `reason`, and the timing fields below. |
 | POST | `/api/schedules/recurring/{schedule_id}/toggle` | Switch the recurring schedule between enabled and disabled, checking conflicts when enabling it. Redirects to the recurring schedule page. |
 | POST or DELETE | `/api/schedules/recurring/{schedule_id}/delete` | Delete the recurring schedule. |
 | POST | `/api/schedules/recurring/delete-batch` | Delete recurring schedules using JSON `ids`. |
