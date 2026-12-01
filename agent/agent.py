@@ -35,7 +35,7 @@ from credential_manager import (
     save_credentials,
     get_credentials,
     delete_credentials,
-    has_credentials,
+    normalize_server_url,
 )
 from stream_client import StreamClient
 
@@ -44,6 +44,9 @@ CONFIG_FILE = "agent_config.local.json"
 DEFAULT_TIMEOUT = (2, 5)
 LOGIN_TIMEOUT = (2, 10)
 UPLOAD_TIMEOUT = (3, 30)
+_REMEMBER_FAILED = "Parola kaydedilemedi. Yalnızca bu oturumda hatırlanacak."
+_FORGET_FAILED = "Parola sistem kasasından silinemedi."
+_LOGIN_RETRY = "Giriş doğrulanamadı. Lütfen tekrar deneyin."
 
 # Constants for subprocess window creation on Windows
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -217,9 +220,16 @@ def load_agent_config():
 
 
 def save_agent_config(config):
-    """Save agent configuration."""
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(config, f, indent=2)
+    """Replace the previous configuration only after the entire file is written."""
+    directory = os.path.dirname(os.path.abspath(CONFIG_FILE))
+    fd, temporary = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2)
+        os.replace(temporary, CONFIG_FILE)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _host_from_url(url: str) -> str:
@@ -631,60 +641,59 @@ class AnnounceFlowAgent:
         auth_required: bool = True, timeout=DEFAULT_TIMEOUT, **kwargs,
     ) -> Optional[requests.Response]:
         """Issue HTTP request with explicit timeout and optional auth session."""
-        url = f"{self.api_base}{path}"
         try:
+            with self._session_lock:
+                url = f"{self.api_base}{path}"
+                session = self.session
             if auth_required:
-                with self._session_lock:
-                    session = self.session
                 if session is None:
                     return None
-                return session.request(method=method.upper(), url=url, timeout=timeout, **kwargs)
+                kwargs["allow_redirects"] = False
+                response = session.request(method=method.upper(), url=url, timeout=timeout, **kwargs)
+                if 300 <= response.status_code < 400:
+                    return None
+                return response
             return requests.request(method=method.upper(), url=url, timeout=timeout, **kwargs)
         except requests.exceptions.RequestException:
             return None
 
-    def login(self, username: str, password: str) -> Dict[str, Any]:
-        """Login to the API with detailed error handling."""
-        session = None
+    def login(self, server_url: str, username: str, password: str) -> Dict[str, Any]:
+        """Authenticate at the submitted URL without modifying the active session."""
         try:
-            session = requests.Session()
-            response = session.post(
-                f"{self.api_base}/login",
-                data={"username": username, "password": password},
-                allow_redirects=False,
-                timeout=LOGIN_TIMEOUT,
-            )
-            if (
-                response.status_code == 302
-                and response.headers.get("Location") == "/"
-                and "session" in session.cookies
-            ):
-                with self._session_lock:
-                    old_session = self.session
-                    self.session = session
-                if old_session is not None:
-                    try:
-                        old_session.close()
-                    except Exception:
-                        pass
-                return {"success": True}
-            session.close()
-            return {"success": False, "error": "invalid_credentials"}
+            with requests.Session() as session:
+                response = session.post(
+                    f"{server_url}/login",
+                    data={"username": username, "password": password},
+                    allow_redirects=False,
+                    timeout=LOGIN_TIMEOUT,
+                )
+                if (
+                    response.status_code == 302
+                    and response.headers.get("Location") == "/"
+                    and "session" in session.cookies
+                ):
+                    return {"success": True, "cookies": session.cookies}
+                if response.status_code in (401, 403):
+                    return {"success": False, "error": "invalid_credentials"}
+                return {"success": False, "error": "login_unconfirmed"}
         except requests.exceptions.ConnectionError:
-            if session is not None:
-                session.close()
-            logger.error("Connection error: Cannot reach %s", self.api_base)
+            logger.error("Login connection error")
             return {"success": False, "error": "connection_error"}
         except requests.exceptions.Timeout:
-            if session is not None:
-                session.close()
-            logger.error("Connection timeout to %s", self.api_base)
+            logger.error("Login connection timeout")
             return {"success": False, "error": "timeout"}
-        except Exception as e:
-            if session is not None:
-                session.close()
-            logger.error("Login error: %s", e)
+        except Exception as exc:
+            logger.error("Login error: %s", type(exc).__name__)
             return {"success": False, "error": "unknown"}
+
+    def activate_login(self, server_url: str, cookies: requests.cookies.RequestsCookieJar) -> None:
+        """Install an accepted login's endpoint and cookies together."""
+        session = requests.Session()
+        session.cookies = cookies
+        with self._session_lock:
+            self.close()
+            self.api_base = server_url
+            self.session = session
 
     def get_expected_identity(self) -> Dict[str, str]:
         """Get expected server identity pinned from prior successful connection."""
@@ -1065,6 +1074,7 @@ class AnnounceFlowAgent:
                 data = {"media_type": media_type}
                 response = self._request(
                     "POST", "/api/media/upload", auth_required=True,
+                    headers={"X-Requested-With": "XMLHttpRequest"},
                     timeout=UPLOAD_TIMEOUT, files=files, data=data,
                 )
             return bool(response and response.ok)
@@ -1128,6 +1138,7 @@ class AgentGUI:
         self.agent = agent
         self.root: Optional[tk.Tk] = None
         self.logged_in = False
+        self._login_attempt = None
         self.network_worker: Optional[NetworkWorker] = None
         self._closing = False
         self._volume_update_job = None
@@ -1305,15 +1316,12 @@ class AgentGUI:
 
     def _try_auto_login(self):
         """Attempt auto-login with saved credentials."""
-        if not self.agent.api_base or not has_credentials(self.agent.api_base):
-            self.show_login_frame()
-            return
-
-        creds = get_credentials(self.agent.api_base)
+        attempt = self._login_attempt = object()
+        url = normalize_server_url(self.agent.api_base)
+        creds = get_credentials(url) if url else None
         if not creds:
             self.show_login_frame()
             return
-
         # Show loading state
         self.clear_frame()
         loading_frame = tk.Frame(self.root, bg=_BG)
@@ -1340,22 +1348,28 @@ class AgentGUI:
         username, password = creds
 
         def _job():
-            return self.agent.login(username, password)
+            return self.agent.login(url, username, password)
 
         def _on_done(result):
-            if not self._root_alive():
+            if not self._root_alive() or self._login_attempt is not attempt:
                 return
+            if normalize_server_url(self.agent.api_base) != url:
+                return
+            self._login_attempt = None
             if result.get("success"):
+                self.agent.activate_login(url, result["cookies"])
                 self.logged_in = True
                 self._stream_poll_active = True
                 self._run_status_poll()
                 self.show_main_frame()
                 return
             if result.get("error") == "invalid_credentials":
-                delete_credentials(self.agent.api_base)
-                self.show_login_frame(error_message="Şifreniz değişti, lütfen tekrar girin.")
+                message = "Giriş bilgileri reddedildi. Lütfen tekrar girin."
+                if not delete_credentials(url):
+                    message = f"{message}\n{_FORGET_FAILED}"
+                self.show_login_frame(error_message=message)
                 return
-            self.show_login_frame(error_message="Sunucuya bağlanılamadı.")
+            self.show_login_frame(error_message=_LOGIN_RETRY)
 
         self._submit_network_job(_job, on_success=_on_done)
 
@@ -1488,13 +1502,14 @@ class AgentGUI:
         except tk.TclError:
             return
 
+    def _login_url(self) -> str:
+        return normalize_server_url(self.url_entry.get())
+
     def do_login(self):
         """Handle login."""
-        if hasattr(self, "url_entry"):
-            url = self.url_entry.get().strip().rstrip("/")
-        else:
-            url = str(self.agent.api_base).strip().rstrip("/")
-        if not _host_from_url(url) or urlparse(url).scheme not in {"http", "https"}:
+        attempt = self._login_attempt = object()
+        url = self._login_url()
+        if not url:
             self.status_label.config(text="Geçerli bir sunucu adresi girin (http veya https).", fg=_RED)
             if not self._advanced_visible:
                 self._toggle_advanced()
@@ -1502,116 +1517,63 @@ class AgentGUI:
         username = self.username_entry.get().strip()
         password = self.password_entry.get()
         remember = self.remember_var.get()
+        active_url = self.agent.api_base
         expected = self.agent.get_expected_identity()
         expected_instance_id = str(expected.get("instance_id", "")).strip()
         expected_site_name = str(expected.get("site_name", "")).strip()
 
-        self.agent.api_base = url
-        self.agent.config["api_base"] = url
-        save_agent_config(self.agent.config)
-
         self.status_label.config(text="Bağlanılıyor...", fg=_AMBER)
 
         def _job():
-            first = self.agent.login(username, password)
-            if first.get("success"):
-                return {
-                    "result": first,
-                    "resolved_url": self.agent.api_base,
-                    "configured_url": url,
-                    "resolution_source": "configured",
-                }
-            if first.get("error") != "connection_error":
-                return {
-                    "result": first,
-                    "resolved_url": self.agent.api_base,
-                    "configured_url": url,
-                    "resolution_source": "configured",
-                }
+            result = self.agent.login(url, username, password)
+            if result.get("error") == "connection_error":
+                discovery = self.agent.discover_server(
+                    expected_instance_id=expected_instance_id,
+                    expected_site_name=expected_site_name,
+                )
+                if discovery:
+                    return {"error": "discovery_confirmation_required", "discovery": discovery}
+            return result
 
-            cached_url = self.agent.get_cached_ip_url(url)
-            if cached_url:
-                self.agent.api_base = cached_url
-                cached = self.agent.login(username, password)
-                if cached.get("success"):
-                    return {
-                        "result": cached,
-                        "resolved_url": cached_url,
-                        "configured_url": url,
-                        "resolution_source": "cached_ip",
-                    }
-
-            discovery = self.agent.discover_server(
-                expected_instance_id=expected_instance_id,
-                expected_site_name=expected_site_name,
-            )
-            if not discovery:
-                return {
-                    "result": {"success": False, "error": "connection_error"},
-                    "resolved_url": None,
-                    "configured_url": url,
-                    "resolution_source": "discovery",
-                }
-
-            return {
-                "result": {"success": False, "error": "discovery_confirmation_required"},
-                "resolved_url": None,
-                "configured_url": url,
-                "resolution_source": "discovery",
-                "discovery": discovery,
-            }
-
-        def _on_done(payload):
-            if not self._root_alive():
+        def _on_done(result):
+            if not self._root_alive() or self._login_attempt is not attempt:
                 return
-
-            result = payload.get("result", {})
-            resolved_url = payload.get("resolved_url")
-            configured_url = str(payload.get("configured_url", url)).strip().rstrip("/")
-            resolution_source = payload.get("resolution_source")
-            discovery = payload.get("discovery", {})
+            if self._login_url() != url or self.agent.api_base != active_url:
+                return
+            self._login_attempt = None
 
             if result.get("success"):
-                final_url = str(resolved_url or configured_url).strip().rstrip("/")
-                configured_host = _host_from_url(configured_url)
-                keep_host_preference = bool(configured_host and not _is_ip_host(configured_host))
-                preferred_url = configured_url if keep_host_preference else final_url
-
-                self.agent.api_base = preferred_url
-                self.agent.config["api_base"] = preferred_url
-                save_agent_config(self.agent.config)
-                identity = self.agent.get_health().get("identity", {})
-                if not isinstance(identity, dict):
-                    identity = {}
-                self.agent.remember_successful_connection(
-                    configured_url=configured_url,
-                    resolved_url=final_url,
-                    identity=identity,
-                )
-                if hasattr(self, "url_entry"):
-                    try:
-                        if self.url_entry.winfo_exists():
-                            self.url_entry.delete(0, tk.END)
-                            self.url_entry.insert(0, preferred_url)
-                    except tk.TclError:
-                        pass
+                self.agent.activate_login(url, result["cookies"])
+                self.agent.config["api_base"] = url
+                health = self.agent.get_health()
+                identity = health.get("identity", {}) if isinstance(health, dict) else {}
+                warnings = []
+                try:
+                    self.agent.remember_successful_connection(
+                        configured_url=url,
+                        resolved_url=url,
+                        identity=identity,
+                    )
+                except OSError:
+                    warnings.append("Bağlantı ayarları kaydedilemedi.")
 
                 if remember:
-                    save_credentials(preferred_url, username, password)
-                else:
-                    delete_credentials(preferred_url)
-
-                if resolution_source == "cached_ip":
-                    self._show_status("Ağ değişti, önbellek IP ile bağlanıldı.")
+                    if not save_credentials(url, username, password):
+                        warnings.append(_REMEMBER_FAILED)
+                elif not delete_credentials(url):
+                    warnings.append(_FORGET_FAILED)
 
                 self.logged_in = True
                 self._stream_poll_active = True
                 self._run_status_poll()
                 self.show_main_frame()
+                if warnings:
+                    self._show_status("\n".join(warnings), error=True)
                 return
 
             error = result.get("error", "unknown")
             if error == "discovery_confirmation_required":
+                discovery = result["discovery"]
                 found_url = str(discovery.get("url", "")).strip()
                 found_site_name = str(discovery.get("site_name", "")).strip() or "Bilinmeyen Site"
                 found_instance = str(discovery.get("instance_id", "")).strip() or "unknown"
@@ -1643,7 +1605,7 @@ class AgentGUI:
             if error == "timeout":
                 self.status_label.config(text="Bağlantı zaman aşımına uğradı!", fg=_RED)
                 return
-            self.status_label.config(text="Beklenmeyen bir hata oluştu.", fg=_RED)
+            self.status_label.config(text=_LOGIN_RETRY, fg=_RED)
 
         self._submit_network_job(_job, on_success=_on_done)
 
@@ -2336,13 +2298,14 @@ class AgentGUI:
         self._stream_active = False
         self._music_active = False
         self._stop_stream_polling_loops()
-        delete_credentials(self.agent.api_base)
+        self._login_attempt = None
+        forgotten = delete_credentials(self.agent.api_base)
         self.agent.close()
         # Ensure any active stream is stopped
         if hasattr(self, '_stream_client'):
             self._stream_client.stop_sender()
         self.logged_in = False
-        self.show_login_frame()
+        self.show_login_frame(error_message=None if forgotten else _FORGET_FAILED)
 
     def _refresh_music_buttons(self):
         """Update music button colors to reflect current play state."""

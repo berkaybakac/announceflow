@@ -22,10 +22,35 @@ Standard and clean delivery install OS audio packages and enable the systemd uni
 
 ## Windows release and distribution
 
-1. Commit and test the release revision. A push to `main` builds the Windows EXE and requires exit code zero and a `RESULT=PASS` line from its packaged self-test. A `v*` tag builds and self-tests a version-stamped EXE and attaches it to a GitHub Release. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Release workflow](../.github/workflows/release-windows-agent.yml)
-2. In the checkout you deploy from, place the tagged release asset `AnnounceFlowAgent.exe` at `agent/releases/AnnounceFlowAgent.exe`. The Settings page looks for that exact path. Use `field-update` for an installed site.
-3. Sign in to `http://<device-host>:5001` (or the configured port), open Settings and verify the agent download. The panel serves the staged Windows agent.
-4. Enter the full installation URL and port. The agent reads `agent_config.local.json` in its working directory, falls back to `agent_config.json`, and saves locally. LAN discovery checks the expected installation ID when known. Remembered credentials use the OS keyring or fall back to plaintext JSON. Close the window to stop its sender and exit.
+CI builds and self-tests the EXE on `main` and `v*` tags. To stage a local copy, check out the intended revision on Windows. From the repository root, run the following in PowerShell with an active Python 3.11 environment. A source build uses the version in `agent/_version.py`, which defaults to `dev`. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Tag workflow](../.github/workflows/release-windows-agent.yml)
+
+```powershell
+Set-Location .\agent -ErrorAction Stop
+python -m pip install -r requirements-agent.txt
+if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
+python build_agent.py
+if ($LASTEXITCODE -ne 0) { throw "Agent build failed" }
+
+$exe = ".\dist\AnnounceFlowAgent.exe"
+$report = New-TemporaryFile -ErrorAction Stop
+try {
+    $process = Start-Process -FilePath $exe -ArgumentList "--self-test", "`"$($report.FullName)`"" -Wait -PassThru -ErrorAction Stop
+    if ($process.ExitCode -ne 0 -or -not (Select-String -LiteralPath $report.FullName -Pattern "^RESULT=PASS$" -CaseSensitive -Quiet)) {
+        throw "Packaged agent self-test failed"
+    }
+    Copy-Item -LiteralPath $exe -Destination .\releases\AnnounceFlowAgent.exe -ErrorAction Stop
+} finally {
+    Remove-Item -LiteralPath $report.FullName
+}
+```
+
+The Settings page serves `agent/releases/AnnounceFlowAgent.exe` from the deployment checkout. If you deploy from another machine, copy the tested EXE to that path in its matching checkout. Use `field-update` for an installed site, then sign in to the panel and verify the download in Settings.
+
+Enter the full installation URL and port in the agent. LAN discovery checks the expected installation ID when known and asks you to confirm a suggested address before signing in. The agent reads `agent_config.local.json` in its working directory and falls back to `agent_config.json`. Close the window to stop its sender and exit.
+
+**Remembered credentials after upgrade.** Sign in once and select **Beni Hatırla** to save the password in the Windows keyring for that scheme, host and port. If the keyring write fails, the agent displays a warning and keeps the credentials in memory until it exits.
+
+Logout acts on the current endpoint and leaves older credential records in place. To remove them, open **Credential Manager → Windows Credentials → Generic Credentials**. Expand the AnnounceFlowAgent entries and select **Remove** for each legacy account identified by a host or host and port without an HTTP scheme. In File Explorer, delete `%APPDATA%\AnnounceFlowAgent\credentials.json` if present. Earlier versions could store passwords in that file.
 
 ## Network trust boundary
 

@@ -91,7 +91,8 @@ def api_update_working_hours():
     config["working_hours_start"] = start
     config["working_hours_end"] = end
 
-    save_config(config)
+    if not save_config(config):
+        return _flash_redirect("Çalışma saatleri ayarları kaydedilemedi.", "error", "settings")
     return _flash_redirect(
         "Çalışma saatleri ayarları güncellendi", "success", "settings"
     )
@@ -114,7 +115,8 @@ def api_update_prayer_times():
     config["prayer_times_city"] = city
     config["prayer_times_district"] = district
 
-    save_config(config)
+    if not save_config(config):
+        return _flash_redirect("Ezan vakitleri ayarları kaydedilemedi.", "error", "settings")
     return _flash_redirect("Ezan vakitleri ayarları güncellendi", "success", "settings")
 
 

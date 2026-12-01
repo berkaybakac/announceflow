@@ -19,7 +19,7 @@ tail -f logs/events.jsonl
 tail -20 logs/events.jsonl
 
 # Tüm logları güzel formatlı göster:
-cat logs/events.jsonl | python3 -m json.tool --compact
+python3 -m json.tool --json-lines --compact logs/events.jsonl
 
 # Sadece PLAY eventleri:
 grep '"cat": "PLAY"' logs/events.jsonl

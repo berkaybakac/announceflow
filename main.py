@@ -281,7 +281,7 @@ def main():
 
     if dev_reload:
         logger.warning("Dev auto-reload açık (ANNOUNCEFLOW_DEV_RELOAD=1).")
-        app.run(host="0.0.0.0", port=web_port, debug=True, use_reloader=True)
+        app.run(host="127.0.0.1", port=web_port, debug=True, use_reloader=True)
     else:
         try:
             from waitress import serve

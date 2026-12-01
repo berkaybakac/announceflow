@@ -1,5 +1,10 @@
+from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
+
+from services import config_service
+from services.silence_policy import resolve_silence_policy
 from web_panel import app
 
 
@@ -124,3 +129,62 @@ def test_settings_shows_agent_card_available_state(monkeypatch):
     assert "Hazır" in html
     assert "7.00 MB" in html
     assert "Son Güncelleme" not in html
+
+
+@pytest.mark.parametrize("route,previous,submitted,policy,error", [
+    (
+        "working-hours",
+        {"working_hours_enabled": True, "working_hours_start": "13:00", "working_hours_end": "18:00"},
+        {"working_hours_enabled": "1", "working_hours_start": "09:00", "working_hours_end": "18:00"},
+        "working_hours",
+        "Çalışma saatleri ayarları kaydedilemedi.",
+    ),
+    (
+        "prayer-times",
+        {"prayer_times_enabled": True, "prayer_times_city": "Test City", "prayer_times_district": "Test District"},
+        {"prayer_times_city": "", "prayer_times_district": ""},
+        "prayer",
+        "Ezan vakitleri ayarları kaydedilemedi.",
+    ),
+])
+def test_failed_settings_write_shows_error_and_keeps_effective_policy(
+    monkeypatch, tmp_path, route, previous, submitted, policy, error
+):
+    monkeypatch.setattr(config_service, "_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setattr("prayer_times.get_cities", lambda: [])
+    monkeypatch.setattr("prayer_times.get_next_prayer_time", lambda *_args: None)
+    assert config_service.save_config(previous)
+    config_file = tmp_path / "config.json"
+    original = config_file.read_bytes()
+    real_replace = config_service.os.replace
+    failed_writes = []
+
+    def fail_config_replace(source, destination):
+        if destination == str(config_file):
+            failed_writes.append(destination)
+            raise OSError("simulated configuration write failure")
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(config_service.os, "replace", fail_config_replace)
+    client = app.test_client()
+    _login(client)
+    resp = client.post(f"/api/settings/{route}", data=submitted, follow_redirects=True)
+
+    assert resp.status_code == 200
+    assert resp.request.path == "/settings"
+    html = resp.get_data(as_text=True)
+    assert error in html
+    assert "ayarları güncellendi" not in html
+    assert failed_writes == [str(config_file)]
+    assert config_file.read_bytes() == original
+    effective = config_service.load_config()
+    assert {key: effective[key] for key in previous} == previous
+    decision = resolve_silence_policy(
+        effective,
+        allow_network=False,
+        fail_safe_on_unknown=False,
+        now=datetime(2026, 1, 1, 12),
+        prayer_times_provider=lambda *_args: ({"ogle": "12:00"}, "cache"),
+    )
+    assert decision["policy"] == policy
+    assert decision["silence_active"] is True

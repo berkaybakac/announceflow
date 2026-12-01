@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release-windows:
@@ -66,18 +66,3 @@ jobs:
             Write-Error "Self-test failed (exit $($p.ExitCode))"
             exit 1
           }
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnnounceFlowAgent-${{ github.ref_name }}
-          path: agent/dist/AnnounceFlowAgent.exe
-
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v1
-        with:
-          files: agent/dist/AnnounceFlowAgent.exe
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

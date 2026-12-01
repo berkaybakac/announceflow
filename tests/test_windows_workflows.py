@@ -1,5 +1,6 @@
 import ast
 import os
+import re
 import shutil
 import subprocess
 import textwrap
@@ -14,6 +15,20 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 def step(workflow, name):
     lines = (WORKFLOWS / workflow).read_text().split("      - name: " + name + "\n", 1)[1]
     return textwrap.dedent(lines.split("        run: |\n", 1)[1].split("\n      - name: ", 1)[0])
+
+
+@pytest.mark.parametrize("workflow", ["build-windows-agent.yml", "release-windows-agent.yml"])
+def test_windows_builds_run_with_read_permissions_and_no_uploads(workflow):
+    source = (WORKFLOWS / workflow).read_text()
+    workflow_settings, jobs = source.split("\njobs:\n", 1)
+    assert "\npermissions:\n  contents: read\n" in workflow_settings
+    # A job can replace the workflow grant with a mapping or the write-all shorthand.
+    assert not re.search(r"""\bcontents["']?\s*:\s*["']?write\b""", jobs)
+    assert not re.search(r"""\bpermissions["']?\s*:\s*["']?write-all\b""", jobs)
+    assert "upload-artifact" not in source
+    assert "action-gh-release" not in source
+    assert "python build_agent.py" in step(workflow, "Build EXE")
+    assert "RESULT=PASS" in step(workflow, "Smoke test - EXE self-test")
 
 
 @pytest.mark.parametrize("workflow", ["build-windows-agent.yml", "release-windows-agent.yml"])

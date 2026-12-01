@@ -67,9 +67,3 @@ jobs:
             Write-Error "Self-test failed (exit $($p.ExitCode))"
             exit 1
           }
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnnounceFlowAgent
-          path: agent/dist/AnnounceFlowAgent.exe

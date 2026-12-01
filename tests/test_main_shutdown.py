@@ -72,7 +72,15 @@ def _bootstrap_main(monkeypatch):
         "player": player,
         "scheduler": scheduler,
         "registered": registered,
+        "app": fake_app,
     }
+
+
+def test_debug_server_binds_to_loopback(monkeypatch):
+    state = _bootstrap_main(monkeypatch)
+    state["app"].run.assert_called_once_with(
+        host="127.0.0.1", port=5001, debug=True, use_reloader=True
+    )
 
 
 def test_registers_sigint_and_sigterm_handlers(monkeypatch):
