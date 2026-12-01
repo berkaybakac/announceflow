@@ -4,38 +4,38 @@ For a local development environment, follow the [Python 3.11 quick start](../REA
 
 ## Deploy to a Raspberry Pi
 
-Run [deploy.sh](../deploy.sh) from the repository root. Export `PI_HOST` as the installation’s hostname and `PI_USER` as its SSH account. Choose one profile for the target.
+Run [deploy.sh](../deploy.sh) from the repository root. Set `PI_HOST` to the Pi’s address and export `PI_USER` as its SSH account. The target is the account’s `announceflow/` directory. Default installation uses sudo for packages and service setup.
 
 | Profile | Use | Command |
 | --- | --- | --- |
 | `standard` (default) | Development and staging | `./deploy.sh "$PI_HOST"` |
-| `field-update` | Update an installed site and preserve its content | `DEPLOY_PROFILE=field-update ./deploy.sh "$PI_HOST"` |
+| `field-update` | Update an installed store | `DEPLOY_PROFILE=field-update ./deploy.sh "$PI_HOST"` |
 | `clean-delivery` | Prepare hardware for a handoff that calls for erasing content | `DEPLOY_PROFILE=clean-delivery ./deploy.sh "$PI_HOST"` |
 
-All profiles exclude `.env`, `config.json`, logs and database files matching `*.db` from rsync. **Field updates** also exclude media, runtime state, prayer and district caches and SQLite sidecars. Once the service starts it can migrate the database and backfill missing media durations. **Clean delivery stops the installed service before erasing content.** It clears the target’s media, logs and runtime directories, top-level SQLite databases and their WAL, SHM and rollback-journal files, and the prayer and district caches. If the service cannot be stopped, the wipe aborts. Existing configuration and credentials survive that content wipe. [Profile tests](../tests/test_deploy_profiles.py) · [Database upgrade fixtures](../tests/test_db_upgrade_from_old_versions.py)
+All profiles exclude `.env`, `.env.*`, `config.json`, `logs/`, `*.log` and `*.db` from rsync. **Field update** also excludes `media/`, `runtime/`, prayer and district caches, and the patterns `announceflow.db*`, `*.db-wal` and `*.db-shm`. Startup can migrate the database and backfill media durations. Clean delivery syncs application files before it attempts to stop the installed service. A stop failure aborts the wipe. After stopping the service, it empties `media/`, `logs/` and `runtime/` and deletes top-level SQLite files, sidecars and prayer and district caches. The wipe leaves configuration, credentials and top-level application logs in place. Rsync can still transfer top-level log rotations. If you relocate media, check the actual path against the transfer exclusions before a field update and against the wipe paths before a handoff. [Profile tests](../tests/test_deploy_profiles.py) · [Upgrade fixtures](../tests/test_db_upgrade_from_old_versions.py)
 
-The script multiplexes SSH connections, syncs from the working directory and separately transfers a release stamp and service file. The stamp records the commit, nearest tag, branch and UTC deploy time. The script provisions a Flask session secret in `.env` if the entry is absent and sets file mode 600. It installs Pi-filtered Python requirements and configures persistent journald with `SystemMaxUse=200M` if the configuration marker is absent.
+Deploy from the root of a fresh checkout of the intended commit. Stage only the reviewed matching agent, if required. The script multiplexes SSH, copies that working directory and the unit file, and stamps the checkout’s commit, nearest tag, branch and UTC time. The script provisions a missing signing-key entry in `.env`, sets mode 600, installs Pi-filtered Python requirements and configures persistent journald at `SystemMaxUse=200M` if its marker is absent.
 
-Standard and clean deployments install OS audio packages and install and enable the systemd unit by default. The unit runs the service under the deployment account with audio group access, control-group cleanup and `Restart=always` after ten seconds. A field update skips OS package and unit installation by default. It sends SIGTERM to the matching application process, if present, and relies on the existing supervisor to restart it. To install a revised unit during a field update, set `DEPLOY_INSTALL_SYSTEMD_SERVICE=1`. The separate package switch is `DEPLOY_INSTALL_SYSTEM_DEPS=1`.
+Standard and clean delivery install OS audio packages and enable the systemd unit by default. It runs under the deployment account with audio-group access and control-group cleanup, and restarts after ten seconds. For each field-update switch, unset or 0 skips its install and an empty value enables it. A field update signals the matching process, relying on the installed supervisor. Set `DEPLOY_INSTALL_SYSTEMD_SERVICE=1` to install a revised unit or `DEPLOY_INSTALL_SYSTEM_DEPS=1` for OS packages.
 
-**Verify the running installation.** The deploy probe tries `/api/health` up to 15 times, waiting two seconds between attempts. It requires HTTP 200 and `status=ok`. A release that reports `scheduler.running` must return `true`. Older releases can omit that field. Check the printed backend and verify audible output at the intended jack. The probe reads `web_port` in `config.json`, defaulting to 5001. When using the deployment probe, set `web_port` in `config.json` to match any `ANNOUNCEFLOW_WEB_PORT` override.
+**Verify installation.** The probe tries up to 15 times with a two-second wait after each failed attempt. It requires HTTP 200 and `status=ok`. A reported `scheduler.running` must be `true`. Match the new boot event’s commit and deploy time to the intended release. Check the printed backend and verify speaker output separately. Match the probe’s `web_port` in `config.json` (default 5001) to the effective service port, including any environment override or startup fallback.
 
 ## Windows release and distribution
 
 1. Commit and test the release revision. A push to `main` builds the Windows EXE and requires exit code zero and a `RESULT=PASS` line from its packaged self-test. A `v*` tag builds and self-tests a version-stamped EXE and attaches it to a GitHub Release. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Release workflow](../.github/workflows/release-windows-agent.yml)
 2. In the checkout you deploy from, place the tagged release asset `AnnounceFlowAgent.exe` at `agent/releases/AnnounceFlowAgent.exe`. The Settings page looks for that exact path. Use `field-update` for an installed site.
 3. Sign in to `http://<device-host>:5001` (or the configured port), open Settings and verify the agent download. The panel serves the staged Windows agent.
-4. On first connection, enter the full installation URL, including the port. The agent reads `agent_config.local.json` in its working directory, falling back to `agent_config.json`, and saves changes to `agent_config.local.json`. LAN discovery can find a candidate when hostname resolution fails and checks the expected installation identity when known. Remembered credentials use the OS keyring when available and can fall back to local JSON. Closing the desktop window stops its sender and exits.
+4. Enter the full installation URL and port. The agent reads `agent_config.local.json` in its working directory, falls back to `agent_config.json`, and saves locally. LAN discovery checks the expected installation ID when known. Remembered credentials use the OS keyring or fall back to plaintext JSON. Close the window to stop its sender and exit.
 
 ## Network trust boundary
 
 Use AnnounceFlow on a trusted LAN only. The panel binds to every IPv4 interface by default and serves plain HTTP. Credentials and session cookies travel in cleartext on this connection. Limit inbound TCP on the panel port (default 5001) to operator and agent hosts using the device or network firewall. For a local quick start, allow loopback only. Keep the development debugger off on a shared LAN.
 
-The stream receiver accepts unauthenticated UDP audio on its configured port (default 5800) and unauthenticated telemetry on the next port (default 5801). Allow both UDP ports only from authorized sender hosts. The public health endpoint intentionally discloses installation identity for agent discovery, including a site label or hostname. Use a neutral label. Browser writes rely on the signed session cookie with `HttpOnly` and `SameSite=Lax`. The panel sets `Secure` when the request scheme is HTTPS. Forms have no CSRF tokens.
+The stream receiver accepts unauthenticated UDP audio on its configured port (default 5800) and unauthenticated telemetry on the next port (default 5801). Allow both UDP ports only from authorized sender hosts. The public health endpoint intentionally discloses installation identity for agent discovery, including a site label or hostname. Use a neutral label. Browser writes rely on the signed session cookie with `HttpOnly` and `SameSite=Lax`. The panel sets `Secure` when the request scheme is HTTPS. Forms have no CSRF tokens. The browser loads scripts, styles and fonts from external providers. Saved audio and the Pi scheduler run locally.
 
 ## Configuration and access
 
-Each installation provisions its own admin credentials. Keep installation settings in private local `config.json` and `.env` files. The service generates and persists a signing key when it needs one.
+Keep installation settings private in `config.json` and `.env`. When needed, the service generates a signing key and tries to save it to `config.json`. If saving fails, the key lasts for that run.
 
 | Setting | Effect |
 | --- | --- |
@@ -46,7 +46,7 @@ Each installation provisions its own admin credentials. Keep installation settin
 | `ANNOUNCEFLOW_MEDIA_FOLDER` | Override the media directory |
 | `ANNOUNCEFLOW_SCHEDULER_INTERVAL_SECONDS` | Override the scheduler tick interval |
 | `ANNOUNCEFLOW_ALSA_DEVICE`, `ANNOUNCEFLOW_ALSA_CARD` | Prefer a device for playback or a card for playback and mixer control |
-| `ANNOUNCEFLOW_LOG_DIR` | Directory for event and receiver output |
+| `ANNOUNCEFLOW_LOG_DIR` | Directory for event and receiver output. Use `ANNOUNCEFLOW_EVENT_LOG_FILE` to override the event file. |
 | `ANNOUNCEFLOW_APP_LOG_FILE` | Path to the application log, default `announceflow.log` |
 
 **Provision the panel before first use.** In the installation directory, run the following command as the service account, substituting the intended panel username. New admin and recovery passwords must contain at least eight characters. The command prompts twice, creates a missing `config.json`, and atomically writes a salted password hash. On an installed service, stop AnnounceFlow before editing the configuration so a running writer cannot overwrite it. Restart the service and verify login from a new browser session.
@@ -67,13 +67,13 @@ Alternatively, set `ANNOUNCEFLOW_ADMIN_USERNAME` and `ANNOUNCEFLOW_ADMIN_PASSWOR
 python3 scripts/reset_admin_password.py --recovery --username '<recovery-user>'
 ```
 
-Recovery uses the normal login form. It opens a restricted session that can change the admin password. The admin username and password stay in effect until the new password is saved. Saving the new password disables recovery and removes its password. Provision it again from the shell for another use. A successful credential change invalidates all previously issued sessions. The browser completing a web change receives a new cookie. Login allows ten attempts per client address in a 60-second window. Success clears that address’s counter. Further attempts during a full window return HTTP 429.
+Recovery uses the normal sign-in form and opens a restricted password-change session. The admin account stays intact until the new password is saved. A successful reset disables recovery, removes its password, revokes earlier sessions and renews the initiating browser’s cookie. Provision recovery again for another use. [Login responses and limits](API.md#http-api)
 
 **Rollback on an installed device.** Before starting an older binary, provision an installation-specific admin password, explicitly set `admin_recovery_enabled` to `false` in the retained config, and rotate the effective Flask signing key. Older versions supply their own defaults for missing keys and can accept old session cookies again. The previous panel understands the provisioned Werkzeug hash. Restore the installer expected by the previous download route if that release must serve downloads. A downgraded Windows agent reads its older settings file and may need the installation URL entered again.
 
 ## Read a field dump
 
-From the repository root, export `PI_USER` as the device SSH account and collect a private support snapshot. The collector reads the live database through SQLite’s backup API, creates a private temporary database on the Pi and streams it over SSH. The remote shell removes the backup on exit, including transfer failures. The collector replaces the local snapshot only after the stream succeeds. It copies logs and the release stamp and excludes `config.json` and `.env`. Keep raw dumps private. Device names, network identifiers, media names and operator activity can appear in both logs and the database.
+From the repository root, export `PI_USER` as the device SSH account. The collector copies `logs/`, `announceflow.log*` and the release stamp from the default installation directory. It streams a consistent backup of `announceflow.db`, removes the remote scratch file on exit and replaces the local snapshot after a successful transfer. Collect relocated logs separately. The installed service opens `announceflow.db` in its working directory. Changing `database_path` in `config.json` has no effect. The collector excludes `config.json` and `.env`. Keep dumps private. Logs and databases may contain installation identifiers, media names and operator activity.
 
 ```bash
 scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"
@@ -110,23 +110,27 @@ Compare events for the same session. `stream_heartbeat_expired` and `stream_agen
 
 | Staging case | Procedure and expected evidence |
 | --- | --- |
-| Observation only | Leave `ANNOUNCEFLOW_XRUN_AUTO_RECOVERY_DRY_RUN=true` (default). With a live session and matching correlation ID, let the monitor observe a baseline in `logs/receiver_xrun_status.json`. Increase `alsa_xrun` by the threshold within the tracking window. Expect `stream_xrun_auto_restart_dry_run` with no receiver restart. |
-| Real restart | Set dry-run to `false` on staging. Establish the counter baseline, then increase it by at least `ANNOUNCEFLOW_XRUN_RESTART_THRESHOLD` (default 100) within `ANNOUNCEFLOW_XRUN_RESTART_WINDOW_SECONDS` (default 300). Success emits `stream_xrun_auto_restart`. |
-| Repeated increases | A successful restart resets tracking and starts a 60-second cooldown. Establish a new baseline and qualifying increase. A cooldown skip consumes no budget. After cooldown a fresh qualifying increase still requires budget, capped at three successful restarts per rolling hour. |
+| Observation only | Leave `ANNOUNCEFLOW_XRUN_AUTO_RECOVERY_DRY_RUN=true` (default). With a live session and matching correlation ID, let one poll read `alsa_xrun=10` in `logs/receiver_xrun_status.json`, then 110 within the window at the default threshold. Expect `stream_xrun_auto_restart_dry_run` with no receiver restart. |
+| Real restart | Set dry-run to `false` on staging. Establish a positive baseline, then increase it by at least `ANNOUNCEFLOW_XRUN_RESTART_THRESHOLD` (default 100) within `ANNOUNCEFLOW_XRUN_RESTART_WINDOW_SECONDS` (default 300). Success emits `stream_xrun_auto_restart`. |
+| Repeated increases | A successful restart resets tracking and starts a 60-second cooldown. Establish a new positive baseline and qualifying increase. A cooldown skip consumes no budget. After cooldown a fresh qualifying increase still requires budget, capped at three successful restarts per rolling hour. |
 | Concurrent stop | The [restart race test](../tests/test_xrun_auto_restart.py) places a stop between the decision and execution. It checks the aborted outcome and that the receiver stays stopped. Use this deterministic test for that ordering. |
 
 Restart telemetry includes correlation ID, window and total counts, peaks, threshold, reason, stream state, dry-run mode and restarts this hour. The event suffix distinguishes `aborted`, `failed`, `skipped_cooldown` and `skipped_throttled` from success.
 
 ## Compare receiver priority on hardware
 
-The receiver requests a **−10 niceness adjustment** by default. Use `ANNOUNCEFLOW_STREAM_RECEIVER_NICE=0` for a baseline. The generated unit grants `CAP_SYS_NICE`. An older installed unit may need a field update with `DEPLOY_INSTALL_SYSTEMD_SERVICE=1`. A failed priority request logs `stream_receiver_priority_failed` and the receiver continues.
+Use `ANNOUNCEFLOW_STREAM_RECEIVER_NICE=0` for the baseline and unset it or set `-10` for the candidate. The generated unit grants `CAP_SYS_NICE`. To refresh an older unit, set `DEPLOY_INSTALL_SYSTEMD_SERVICE=1` for a field update.
 
-1. Check service health and one stream start/stop. With the boost enabled, look for `stream_receiver_priority_applied`.
-2. Compare the interval between FFmpeg’s first input and output log markers across several comparable starts. Measure audible startup and the interruption for an announcement separately on the target hardware.
-3. On the same device, compare underruns per streaming hour under similar load, with periodic announcements and ordinary panel activity. Count `SLOW_REQUEST` in `announceflow.log` and its rotations over the same time window. Ripgrep (`rg`) is optional and must be installed separately. Check the installed FFmpeg ALSA output device’s supported options before proposing a buffer change.
-4. Extend the observation window if the comparison is ambiguous. Use the [session-specific runbook](#investigate-session-specific-xruns) for early or sustained xruns.
+1. Restart the service after each setting change. Check health and do a stream start/stop. For the candidate, verify `stream_receiver_priority_applied`. If you see `stream_receiver_priority_failed`, the receiver continues. Check the unit before continuing the comparison.
+2. Compare FFmpeg’s first-input to first-output interval across several comparable starts. Measure audible startup and announcement interruption separately on the target hardware.
+3. Compare ALSA xruns per streaming hour on the same device under similar announcement and panel load. Count `SLOW_REQUEST` in application logs and rotations over the same window. Check the installed FFmpeg ALSA output options before testing a buffer change.
+4. Extend the comparison if the result is ambiguous. Use the [session-specific runbook](#investigate-session-specific-xruns) for early or sustained xruns.
+
+Capture the start before each run. For `diagnose.py`, set `MINUTES` to a lookback that reaches the start.
 
 ```bash
+TS_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Exercise the receiver before reading its telemetry.
 python3 diagnose.py "$MINUTES" --file logs/events.jsonl
 python3 scripts/stream_telemetry_report.py --file logs/events.jsonl --since "$TS_UTC" --compact
 ```
@@ -136,5 +140,5 @@ python3 scripts/stream_telemetry_report.py --file logs/events.jsonl --since "$TS
 For early or sustained xruns, collect sender and receiver evidence for the same session. Record session duration, counts and burst timing alongside sender and receiver telemetry before assigning a cause.
 
 1. Set `CID` to the session correlation ID. Run `python3 scripts/events_query.py --event stream_sender_health --contains "$CID"`. The first health-bearing heartbeat from the active sender starts the 60-second diagnostic window for that correlation ID. The service logs each health-bearing heartbeat from that sender during the window. Compare CPU, memory and Wi-Fi readings with the onset of xruns.
-2. Inspect the **whole interval** between the receiver start and summary markers for that ID in `logs/stream_receiver_ffmpeg.log`, including rotations. FFmpeg uses `repeat+info` so repeated messages retain individual timestamps. Record whether errors arrived in bursts or persisted throughout the session.
+2. Within one receiver segment, subtract `stream_receiver_started.started_at` from `stream_receiver_summary.first_xrun_at` when both exist. Corroborate the onset and burst pattern in `logs/stream_receiver_ffmpeg.log` and its rotations, between that segment’s start and summary markers. `repeat+info` preserves repeated messages and timestamps.
 3. The direct-start event `stream_start_api_request` records `device_id` and `device_name`. Match the sender and its Windows attempt report privately. Compare a clean and an affected session under similar conditions and record dated findings in the private field incident record.

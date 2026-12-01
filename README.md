@@ -1,86 +1,89 @@
 # AnnounceFlow
 
-AnnounceFlow is the in-store audio system I built so retail stores can run music and announcements locally. Its 6 October 2026 deployment record listed four locations.
+I built in-store audio for retail staff to run playlists, scheduled announcements and live Windows audio. The 6 October 2026 deployment record lists four locations.
 
-Staff manage playlists and schedule announcements in a browser. Each store’s Raspberry Pi handles opening hours, prayer-time silences and playback with saved audio and schedules, even when the Windows PC is offline. For live audio, the Windows agent streams the PC’s sound to the store’s Raspberry Pi, which plays it through the same speakers.
+Staff manage playback in a browser. Each Raspberry Pi plays saved audio with the PC offline, following configured trading hours and prayer pauses. The Windows agent streams PC audio to the same speakers.
 
-From the first documented customer use in January 2026, I owned the software, deployment and field support. Device telemetry helped me diagnose interruptions, and remote updates preserved each store’s music and schedules.
+Customer use is documented from January 2026. As sole engineer, I owned requirements, deployment and field support. Sender and receiver telemetry helped me diagnose interruptions. Field updates preserved music and schedules.
+
+**Stack** · Python, Flask, SQLite, Linux (Raspberry Pi), Windows, UDP.
+
+One store logged audio activity on **126 dates** from 25 July through the morning of 28 November 2026.
+
+[Production results](#in-production) · [Architecture](#architecture) · [Field diagnostics](docs/OPERATIONS.md#read-a-field-dump) · [Case study](https://github.com/berkaybakac/announceflow-case-study)
 
 ## In production
 
-| What ran in stores | What the records show |
+| Store use in 2026 | What the logs show |
 | --- | --- |
-| Playlists | Two sites logged **2,719 playlist track starts**, through 6 October and the morning of 28 November 2026, respectively. |
-| Scheduled announcements | From 28 July to the morning of 28 November 2026, one site logged **124 dispatches matched to player starts** for the same announcement within ten seconds. |
-| Live audio | I reconstructed **656.5 streaming hours across 682 sessions** from one returned pilot’s application log for 13 March to 24 August 2026. |
-| Daily schedule | One site logged **71 scheduled announcement starts on 71 distinct dates** from 25 July through 6 October 2026. Its 6 October snapshot held one daily 09:00 rule. |
-| Prayer-time automation | Two installations logged **227 playlist pauses for prayer times** from 6 July to 3 October and from 25 July to 6 October 2026, respectively. |
-| Audio activity | A field analysis found **126 local dates with audio activity** on one Pi, from 25 July through the morning of 28 November 2026. An activity date had a playlist start, a catalogued scheduled announcement dispatch or the start of a grouped live stream. |
+| Playlists | **2,719 playlist track starts**. One store logged 2,169 on 64 dates (6 July–3 October), the other 550 (25 July–28 November morning). |
+| Announcements | At one store, **124 catalogued scheduled dispatches** matched player-start logs by filename within ten seconds (28 July–28 November morning). By 6 October, that store had logged **71 scheduled dispatches on 71 dates**. Its snapshot showed one daily 09:00 rule. |
+| Prayer pauses | **227 playlist-state saves for prayer pauses** across two stores, 6 July–3 October and 25 July–6 October, respectively. |
+| Live audio | **656.5 streaming hours across 682 sessions** reconstructed from a separate returned pilot’s application log, 13 March–24 August. |
 
-**Stack** · Python, Flask, Waitress, Jinja, SQLite (WAL), Tkinter, FFmpeg, mpg123, ALSA and systemd.
+Activity means a playlist start, catalogued announcement dispatch or grouped stream start.
 
-![Operator panel: day timeline with announcements, the player and upcoming schedules](docs/images/operator-panel.png)
+[How to read the counts](docs/RELIABILITY.md#installed-data-and-field-measurements)
 
-*The operator panel with synthetic data shows two announcements scheduled for noon, alongside the player and upcoming plans.*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/operator-panel-dark.png">
+  <img src="docs/images/operator-panel.png" alt="The timeline flags a noon overlap. The upcoming list shows two 12:00 announcements and a 12:15 track.">
+</picture>
+
+*With sample data, the panel flags two announcements scheduled for noon while music plays.*
 
 ## What it does
 
-- **Store-local operation across sites.** Each Pi keeps its own library, schedules and playback state. [Local startup test](tests/test_startup_playlist_restore.py#L70)
-- **Media library and playlists.** Upload and preview media, then play selected tracks or the whole library with shuffle and loop controls. [Playlist routes](routes/playlist_routes.py#L35)
-- **Scheduling and speaker arbitration.** One-time and recurring jobs share the speakers. Due announcements queue and can interrupt a live stream. [Queue test](tests/test_announcement_queue_backlog.py#L322)
-- **Prayer times and trading hours.** Apply local silence windows and opening hours before starting or resuming audio. [Silence policy](services/silence_policy.py#L67)
-- **Live Windows audio.** Capture system sound with WASAPI loopback and send it over the store LAN without a media copy on the Pi. [Capture loop](agent/stream_client.py#L713)
-- **Two operator interfaces.** Use the browser for timelines and settings and the Windows agent for live audio and playback controls. [Desktop controls](agent/agent.py#L1652)
-- **Telemetry, diagnosis and recovery.** Trace interruptions across event, application and playback records, with bounded receiver recovery. [Incident timeline](tests/test_incident_report.py#L134)
-- **Provisioning and releases.** Set up per-installation access and choose a deployment profile for staging, field updates or clean delivery. [Deployment profiles](deploy.sh#L26)
+- **Media and playback.** Upload and preview audio, play selected tracks or the whole library, and control shuffle, repeat and volume. [Playlist routes](routes/playlist_routes.py#L39)
+- **Scheduling and silence.** Use one-time or recurring schedules and see overlaps on day and week timelines. The Pi queues announcements for the shared speaker and applies trading hours and cached prayer times. [Queue test](tests/test_schedule_conflicts.py#L446) · [Silence policy](services/silence_policy.py#L67)
+- **Live audio.** Send Windows system sound over the store LAN using WASAPI loopback. Announcements can pause the stream and the Pi can resume it after checking silence policy and whether the session is still eligible to resume. [Capture loop](agent/stream_client.py#L712) · [Interruption test](tests/test_schedule_conflicts.py#L790)
 
 ## Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"diagramPadding": 32}}}%%
 flowchart TD
-    browser["Browser panel"] -->|HTTP commands| flask["Flask on the Pi"]
-    agent["Windows agent"] <-->|HTTP commands and heartbeats| flask
-    flask --> local["Player and scheduler"]
-    agent --> capture["WASAPI loopback capture"]
-    capture -->|UDP 5800| receiver["FFmpeg on the Pi"]
-    local --> output["Shared ALSA output to store speakers"]
-    receiver --> output
+    B["Browser"] -->|HTTP controls| P["Pi service · Flask"]
+    W["Windows agent · WASAPI"] <-->|HTTP control and heartbeat| P
+    W -->|UDP PCM audio| R["Pi receiver · FFmpeg"]
+    P -->|Receiver lifecycle| R
+    P --> L["Scheduler and local player"]
+    L --> S["ALSA output · Store speakers"]
+    R --> S
 ```
 
 | Part | Responsibility |
 | --- | --- |
-| Browser panel | Jinja pages served by Flask and Waitress. |
+| Browser panel | Flask serves Jinja pages through Waitress. Playback controls load Alpine.js from a CDN. |
 | Pi service | The scheduler coordinates mpg123 and live audio. SQLite stores catalog, schedules and player state. |
 | Windows agent | Tkinter controls a sender that captures system output as mono 44.1 kHz, 16-bit PCM. |
 | Pi receiver | FFmpeg feeds ALSA, with sender telemetry on UDP 5801 and device probing for output selection. |
 
 ## Engineering decisions
 
-**Preserve playback intent across restarts.** I persist playlist position and intent separately from the audio process. A deliberate stop stays stopped. The shutdown handler disables track advance before it stops its own audio children, and boot checks silence policy before restoring the saved track. [Shutdown regression](tests/test_startup_playlist_restore.py#L185)
+**Preserve playback intent across restarts.** I save playlist position and operator intent. A deliberate Stop survives restart. Shutdown disables track advance before stopping the audio children. When policy allows, the Pi tries the saved index among the available tracks, or the first track if the index is out of range. [Shutdown regression](tests/test_startup_playlist_restore.py#L185)
 
-**Give competing announcements a turn at the speaker.** I reject conflicting music schedules and queue overlapping announcements in due-time order. The queue can hold entries through prayer silence until their deadline. [Prayer pause](tests/test_announcement_queue_backlog.py#L148)
+**Give competing announcements a turn.** I reject conflicting music schedules and queue overlapping announcements by due time. A prayer pause can hold an announcement until its deadline. [Prayer pause](tests/test_announcement_queue_backlog.py#L117)
 
-**Bound packet size and receiver recovery.** I sized the default audio payload to fit a 1,500-byte link MTU with IPv4 and UDP headers. Receiver recovery defaults to observation. Opt-in restarts have a 60-second cooldown, a three-restart hourly budget and an operator stop guard. [Sender sizing test](tests/test_stream_client_config.py#L67) · [Stop during recovery](tests/test_xrun_auto_restart.py#L546)
-
-**Count the session the operator started.** A scheduled interruption can split one live stream across two receiver processes. In one October field dump, grouping by correlation ID reconciled 96 receiver segments to 82 streams while preserving total logged duration. [Session count test](tests/test_usage_report.py#L97)
+**Bound live-audio recovery.** I sized the default packet for a 1,500-byte IPv4 link MTU. Recovery observes by default. Opt-in restarts have a 60-second cooldown, a three-per-hour budget and an operator Stop guard. [Sender sizing test](tests/test_stream_client_config.py#L67) · [Stop during recovery](tests/test_xrun_auto_restart.py#L546)
 
 ## Field observability and diagnostics
 
-From a field dump, I can trace what the scheduler and player did around a sender disconnect. The incident report joins UTC events, application logs and SQLite sessions. The usage report totals playback and buffer faults. [Field dump procedure](docs/OPERATIONS.md#read-a-field-dump)
+I use sender and receiver telemetry to investigate interruptions. The incident report puts events, application logs and SQLite sessions on one timeline. The usage report groups receiver segments by stream ID. [Field dump procedure](docs/OPERATIONS.md#read-a-field-dump)
 
 ## Release engineering and CI
 
-**Deploy updates while preserving store data.** SSH and rsync updates preserve media, configuration, caches and databases. Clean delivery clears store content. Deployment stamps record the revision and time, and tests exercise upgrades from historical database fixtures. [Upgrade tests](tests/test_db_upgrade_from_old_versions.py#L33)
+**Deploy updates while preserving store data.** Field updates preserve standard media, settings, caches and databases. Clean delivery clears designated content paths. The stamp records the checkout revision and deploy time. Tests exercise two historical database schemas. [Upgrade tests](tests/test_db_upgrade_from_old_versions.py#L33)
 
-Run `python -m pytest -q` in the activated environment. Ubuntu CI exercises the Python 3.11 desktop and 3.13 Pi dependency profiles and runs Ruff. Windows releases require the packaged executable to exit successfully and report a passing self-test. [Test workflow](.github/workflows/test.yml) · [Windows release workflow](.github/workflows/release-windows-agent.yml)
+Run `python -m pytest -q` in the activated environment. Ubuntu CI defines Python 3.11 desktop and 3.13 Pi test jobs plus Ruff. Windows CI requires the packaged self-test to exit zero and report a pass. [Test workflow](.github/workflows/test.yml) · [Windows release workflow](.github/workflows/release-windows-agent.yml)
 
 **How I work.** I use coding agents under repository rules, review and own each change, and turn field behavior into regression tests.
 
 ## Quick start
 
-For development, use Python 3.11, FFmpeg and mpg123. On Raspberry Pi OS also install `alsa-utils`. The Windows agent uses Tk.
+Use Python 3.11 and FFmpeg on macOS or Linux. Install mpg123 on Linux and `alsa-utils` on Raspberry Pi OS. macOS uses pygame from the Python requirements. For local development, restrict inbound TCP on the panel port (default 5001) to loopback with your firewall before launch. Follow the [trusted network setup](docs/OPERATIONS.md#network-trust-boundary).
 
-From the repository root on macOS or Linux, run
+From the repository root, run
 
 ```bash
 python3.11 -m venv .venv
