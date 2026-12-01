@@ -67,7 +67,7 @@ flowchart TD
 
 **Bound live-audio recovery.** I sized the default packet for a 1,500-byte IPv4 link MTU. Recovery observes by default. Opt-in restarts have a 60-second cooldown, a three-per-hour budget and an operator Stop guard. [Sender sizing test](tests/test_stream_client_config.py#L67) · [Stop during recovery](tests/test_xrun_auto_restart.py#L546)
 
-**Early placeholder defaults.** Early versions shipped placeholder defaults (an example admin password, a fixed session-signing key and recovery enabled); current versions generate per-installation secrets on first run and keep recovery off until it is provisioned.
+**Early placeholder defaults.** Early versions shipped placeholder defaults (an example admin password, a fixed session-signing key and recovery enabled); current versions generate a session-signing key when none is configured, require local admin provisioning, and leave recovery disabled by default.
 
 ## Field observability and diagnostics
 
