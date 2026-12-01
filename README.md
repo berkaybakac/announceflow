@@ -67,6 +67,8 @@ flowchart TD
 
 **Bound live-audio recovery.** I sized the default packet for a 1,500-byte IPv4 link MTU. Recovery observes by default. Opt-in restarts have a 60-second cooldown, a three-per-hour budget and an operator Stop guard. [Sender sizing test](tests/test_stream_client_config.py#L67) · [Stop during recovery](tests/test_xrun_auto_restart.py#L546)
 
+**Early placeholder defaults.** Early versions shipped placeholder defaults (an example admin password, a fixed session-signing key and recovery enabled); current versions generate per-installation secrets on first run and keep recovery off until it is provisioned.
+
 ## Field observability and diagnostics
 
 I use sender and receiver telemetry to investigate interruptions. The incident report puts events, application logs and SQLite sessions on one timeline. The usage report groups receiver segments by stream ID. [Field dump procedure](docs/OPERATIONS.md#read-a-field-dump)

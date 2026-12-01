@@ -47,6 +47,7 @@ UPLOAD_TIMEOUT = (3, 30)
 _REMEMBER_FAILED = "Parola kaydedilemedi. Yalnızca bu oturumda hatırlanacak."
 _FORGET_FAILED = "Parola sistem kasasından silinemedi."
 _LOGIN_RETRY = "Giriş doğrulanamadı. Lütfen tekrar deneyin."
+_LOGIN_SETUP_REQUIRED = "Sunucuda yönetici şifresi kurulumu gerekiyor."
 
 # Constants for subprocess window creation on Windows
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -673,8 +674,10 @@ class AnnounceFlowAgent:
                     and "session" in session.cookies
                 ):
                     return {"success": True, "cookies": session.cookies}
-                if response.status_code in (401, 403):
+                if response.status_code == 401:
                     return {"success": False, "error": "invalid_credentials"}
+                if response.status_code == 409:
+                    return {"success": False, "error": "setup_required"}
                 return {"success": False, "error": "login_unconfirmed"}
         except requests.exceptions.ConnectionError:
             logger.error("Login connection error")
@@ -775,8 +778,8 @@ class AnnounceFlowAgent:
                 if result == 0:
                     try:
                         url = f"http://{ip}:{port}"
-                        resp = requests.get(f"{url}/api/health", timeout=DEFAULT_TIMEOUT)
-                        if not resp.ok:
+                        resp = requests.get(f"{url}/api/health", timeout=DEFAULT_TIMEOUT, allow_redirects=False)
+                        if resp.status_code != 200:
                             continue
                         try:
                             payload_raw = resp.json()
@@ -826,13 +829,14 @@ class AnnounceFlowAgent:
 
     def get_health(self):
         """Fetch system health including current volume (no auth required)."""
-        response = self._request("GET", "/api/health", auth_required=False)
-        if response is None:
+        response = self._request("GET", "/api/health", auth_required=False, allow_redirects=False)
+        if response is None or response.status_code != 200:
             return {}
         try:
-            return response.json() if response.ok else {}
+            data = response.json()
         except ValueError:
             return {}
+        return data if isinstance(data, dict) else {}
 
     def play_file(self, media_id):
         """Play a media file."""
@@ -849,7 +853,13 @@ class AnnounceFlowAgent:
     def start_playlist(self):
         """Start background music playlist (loop)."""
         response = self._request("POST", "/api/playlist/start-all", auth_required=True)
-        return bool(response and response.ok)
+        if response is None or not 200 <= response.status_code < 300:
+            return False
+        try:
+            data = response.json()
+        except ValueError:
+            return False
+        return isinstance(data, dict) and data.get("success") is True
 
     def stop_playlist(self):
         """Stop background music playlist."""
@@ -1369,6 +1379,9 @@ class AgentGUI:
                     message = f"{message}\n{_FORGET_FAILED}"
                 self.show_login_frame(error_message=message)
                 return
+            if result.get("error") == "setup_required":
+                self.show_login_frame(error_message=_LOGIN_SETUP_REQUIRED)
+                return
             self.show_login_frame(error_message=_LOGIN_RETRY)
 
         self._submit_network_job(_job, on_success=_on_done)
@@ -1598,6 +1611,9 @@ class AgentGUI:
                 self.status_label.config(
                     text="Giriş başarısız! Bilgileri kontrol edin.", fg=_RED
                 )
+                return
+            if error == "setup_required":
+                self.status_label.config(text=_LOGIN_SETUP_REQUIRED, fg=_RED)
                 return
             if error == "connection_error":
                 self.status_label.config(text="Sunucu ağda bulunamadı!", fg=_RED)

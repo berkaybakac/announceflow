@@ -4,8 +4,8 @@
 # ================================
 #
 # Copies what scripts/usage_report.py, diagnose.py and incident_report.py
-# read: logs/ (events + ffmpeg receiver log), announceflow.log*,
-# release_stamp.json and a consistent copy of announceflow.db.
+# read: logs/ (events + ffmpeg receiver log), a consistent copy of
+# announceflow.db, and announceflow.log* and release_stamp.json when present.
 # config.json and .env are NOT copied (they hold credentials).
 #
 # The only write on the device is a temporary SQLite backup in /tmp, which
@@ -16,7 +16,7 @@
 #   scripts/pull_dump.sh <host> [dest-dir]
 #   PI_USER="<ssh-user>" scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"
 # Then:
-#   python3 scripts/usage_report.py --dir ~/announceflow-dumps/<host>-<date>
+#   python3 scripts/usage_report.py --dir "<directory printed by the collector>"
 
 set -euo pipefail
 umask 077
@@ -33,24 +33,26 @@ if [[ ! "$PI_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || ! "$HOST" =~ ^[a-zA-Z0-9][
     exit 1
 fi
 DEST_ROOT="${2:-$HOME/announceflow-dumps}"
-DEST="${DEST_ROOT}/${HOST}-$(date +%Y%m%d)"
 REMOTE_DIR="announceflow"
 TARGET="${PI_USER}@${HOST}"
 
-mkdir -p "${DEST}/logs"
+mkdir -p "$DEST_ROOT"
+staging="$(mktemp -d "${DEST_ROOT}/.${HOST}-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+staging_name="${staging##*/}"
+DEST="${DEST_ROOT}/${staging_name#.}"
+mkdir "$staging/logs"
 
-echo "Pulling logs from ${TARGET} -> ${DEST}"
-rsync -az "${TARGET}:${REMOTE_DIR}/logs/" "${DEST}/logs/"
-rsync -az --include='announceflow.log*' --include='release_stamp.json' --exclude='*' \
-    "${TARGET}:${REMOTE_DIR}/" "${DEST}/"
+echo "Pulling logs from ${TARGET}"
+rsync -az --chmod=go-rwx "${TARGET}:${REMOTE_DIR}/logs/" "$staging/logs/"
+rsync -az --chmod=go-rwx --include='announceflow.log*' --include='release_stamp.json' --exclude='*' \
+    "${TARGET}:${REMOTE_DIR}/" "$staging/"
 
 echo "Taking a consistent DB snapshot"
-snapshot="$(mktemp "${DEST}/.snapshot.XXXXXX")"
-trap 'rm -f "$snapshot"' EXIT
-trap 'exit 1' HUP INT TERM
 # Keep allocation, backup, transfer and cleanup in one SSH session. A
 # disconnected client cannot strand the backup between separate SSH calls.
-ssh "${TARGET}" 'bash -s' > "$snapshot" <<'REMOTE'
+ssh "${TARGET}" 'bash -s' > "$staging/announceflow.db" <<'REMOTE'
 set -eu
 umask 077
 copy="$(mktemp /tmp/announceflow_dump.XXXXXX)"
@@ -67,6 +69,15 @@ with closing(sqlite3.connect("file:announceflow/announceflow.db?mode=ro", uri=Tr
 PYTHON
 cat "$copy"
 REMOTE
-mv -f "$snapshot" "${DEST}/announceflow.db"
-
-echo "Done: ${DEST} ($(du -sh "${DEST}" | cut -f1))"
+if [[ ! -s "$staging/announceflow.db" ]]; then
+    echo "The database snapshot is empty." >&2
+    exit 1
+fi
+size="$(du -sh "$staging" | cut -f1)"
+if [[ -e "$DEST" || -L "$DEST" ]]; then
+    echo "Dump destination already exists: $DEST" >&2
+    exit 1
+fi
+mv -- "$staging" "$DEST"
+trap - EXIT
+echo "Done: ${DEST} (${size})"

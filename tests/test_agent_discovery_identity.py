@@ -22,21 +22,20 @@ def agent_mod():
 
 
 class _FakeResp:
-    def __init__(self, payload):
-        self.ok = True
+    def __init__(self, payload, status_code=200):
+        self.status_code = status_code
+        self.ok = status_code < 400
         self._payload = payload
 
     def json(self):
         return self._payload
 
 
-def test_discover_server_filters_by_expected_instance(agent_mod, monkeypatch):
-    open_hosts = {"192.0.2.42", "192.0.2.43"}
+@pytest.fixture
+def open_hosts(agent_mod, monkeypatch):
+    hosts = set()
 
     class _FakeSocket:
-        def __init__(self, *_args, **_kwargs):
-            self._kind = _args[1] if len(_args) > 1 else None
-
         def connect(self, _addr):
             return None
 
@@ -50,9 +49,16 @@ def test_discover_server_filters_by_expected_instance(agent_mod, monkeypatch):
             return None
 
         def connect_ex(self, addr):
-            return 0 if addr[0] in open_hosts else 1
+            return 0 if addr[0] in hosts else 1
 
-    def _fake_get(url, timeout):
+    monkeypatch.setattr(agent_mod.socket, "socket", lambda *_args: _FakeSocket())
+    return hosts
+
+
+def test_discover_server_filters_by_expected_instance(agent_mod, monkeypatch, open_hosts):
+    open_hosts.update({"192.0.2.42", "192.0.2.43"})
+
+    def _fake_get(url, timeout, allow_redirects=True):
         if "192.0.2.42" in url:
             return _FakeResp(
                 {
@@ -71,7 +77,6 @@ def test_discover_server_filters_by_expected_instance(agent_mod, monkeypatch):
             )
         return _FakeResp({"status": "ok", "player": {}})
 
-    monkeypatch.setattr(agent_mod.socket, "socket", _FakeSocket)
     monkeypatch.setattr(agent_mod.requests, "get", _fake_get)
 
     agent = agent_mod.AnnounceFlowAgent()
@@ -82,29 +87,10 @@ def test_discover_server_filters_by_expected_instance(agent_mod, monkeypatch):
     assert found["instance_id"] == "inst-b"
 
 
-def test_discover_server_returns_none_when_identity_mismatch(agent_mod, monkeypatch):
-    open_hosts = {"192.0.2.42"}
+def test_discover_server_returns_none_when_identity_mismatch(agent_mod, monkeypatch, open_hosts):
+    open_hosts.add("192.0.2.42")
 
-    class _FakeSocket:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def connect(self, _addr):
-            return None
-
-        def getsockname(self):
-            return ("192.0.2.10", 0)
-
-        def close(self):
-            return None
-
-        def settimeout(self, _timeout):
-            return None
-
-        def connect_ex(self, addr):
-            return 0 if addr[0] in open_hosts else 1
-
-    def _fake_get(_url, timeout):
+    def _fake_get(_url, timeout, allow_redirects=True):
         return _FakeResp(
             {
                 "status": "ok",
@@ -113,13 +99,54 @@ def test_discover_server_returns_none_when_identity_mismatch(agent_mod, monkeypa
             }
         )
 
-    monkeypatch.setattr(agent_mod.socket, "socket", _FakeSocket)
     monkeypatch.setattr(agent_mod.requests, "get", _fake_get)
 
     agent = agent_mod.AnnounceFlowAgent()
     found = agent.discover_server(expected_instance_id="inst-z")
 
     assert found is None
+
+
+@pytest.mark.parametrize("status", [302, 201], ids=["redirect", "non-200"])
+def test_discover_server_requires_direct_200_for_matching_identity(
+    agent_mod, monkeypatch, open_hosts, status
+):
+    open_hosts.add("192.0.2.42")
+    matching = {"player": {}, "identity": {"instance_id": "inst-b"}}
+    candidate = "http://192.0.2.42:5001/api/health"
+    matching_endpoint = "http://192.0.2.43:5001/api/health"
+    probes = []
+
+    def get(url, timeout, allow_redirects=True):
+        probes.append((url, allow_redirects))
+        if url == matching_endpoint:
+            return _FakeResp(matching)
+        if status == 302 and allow_redirects:
+            return get(matching_endpoint, timeout)
+        return _FakeResp(matching, status)
+
+    monkeypatch.setattr(agent_mod.requests, "get", get)
+    agent = agent_mod.AnnounceFlowAgent()
+
+    assert agent.discover_server(expected_instance_id="inst-b") is None
+    assert probes == [(candidate, False)]
+
+
+@pytest.mark.parametrize("status", [200, 302, 201])
+def test_health_for_identity_pinning_requires_direct_200(agent_mod, monkeypatch, status):
+    agent = agent_mod.AnnounceFlowAgent()
+    agent.api_base = "http://speaker.example:5001"
+    matching = {"player": {}, "identity": {"instance_id": "inst-b"}}
+    requests_made = []
+
+    def request(*, method, url, timeout, allow_redirects=True):
+        requests_made.append((method, url, allow_redirects))
+        return _FakeResp(matching, 200 if status == 302 and allow_redirects else status)
+
+    monkeypatch.setattr(agent_mod.requests, "request", request)
+
+    assert agent.get_health() == (matching if status == 200 else {})
+    assert requests_made == [("GET", f"{agent.api_base}/api/health", False)]
 
 
 def test_host_ip_cache_prefers_host_profile(agent_mod, monkeypatch):

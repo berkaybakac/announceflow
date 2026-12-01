@@ -116,15 +116,42 @@ def test_deploy_probe_checks_reported_scheduler(tmp_path, remote, monkeypatch, s
     assert outcome.value.code == exit_code
 
 
-@pytest.mark.parametrize("transfer_fails", [False, True])
-def test_dump_snapshot_is_private_and_removed_on_exit(tmp_path, tools, transfer_fails):
+@pytest.mark.parametrize("failed_transfer", ["", "logs", "metadata", "snapshot"])
+def test_dump_publishes_each_complete_run_and_cleans_up_on_failure(tmp_path, tools, failed_transfer):
     binaries, env = tools
     remote_root = tmp_path / "remote"
-    (remote_root / "announceflow").mkdir(parents=True)
+    remote_app = remote_root / "announceflow"
+    (remote_app / "logs").mkdir(parents=True)
+    events = remote_app / "logs/events.jsonl"
+    events.write_text("first run\n")
+    rotation = remote_app / "announceflow.log.1"
+    rotation.write_text("old rotation\n")
+    stamp = remote_app / "release_stamp.json"
+    stamp.write_text("{}\n")
     snapshots = tmp_path / "snapshots"
     snapshots.mkdir()
-    with sqlite3.connect(remote_root / "announceflow" / "announceflow.db") as connection:
+    remote_db = remote_app / "announceflow.db"
+    with sqlite3.connect(remote_db) as connection:
         connection.execute("CREATE TABLE marker(value INTEGER)")
+        connection.execute("INSERT INTO marker VALUES (1)")
+    # Keep both runs on the same timestamp, independent of when the test runs.
+    executable(binaries, "date", 'echo 20261201T120000Z')
+    executable(binaries, "rsync", '''
+dest="${!#}"
+case "${@: -2:1}" in
+    *:announceflow/logs/)
+        cp "$REMOTE_ROOT/announceflow/logs/events.jsonl" "$dest"
+        [[ "$FAIL_STAGE" != logs ]]
+        ;;
+    *:announceflow/)
+        for file in "$REMOTE_ROOT/announceflow/"{announceflow.log*,release_stamp.json}; do
+            if [[ -f "$file" ]]; then cp "$file" "$dest"; fi
+        done
+        [[ "$FAIL_STAGE" != metadata ]]
+        ;;
+    *) exit 2 ;;
+esac
+''')
     executable(binaries, "ssh", 'cd "$REMOTE_ROOT"; bash -c "${!#}"')
     # Redirect remote mktemp to the fixture (preserving its actual file mode).
     executable(binaries, "mktemp", '''
@@ -136,20 +163,54 @@ esac
     executable(binaries, "cat", '''
 if [[ "$1" == "$SNAPSHOTS/"* ]]; then
     python3 -c 'import os, sys; assert os.stat(sys.argv[1]).st_mode & 0o077 == 0' "$1"
-    [[ "$FAIL" == 0 ]] || exit 1
+    if [[ "$FAIL_STAGE" == snapshot ]]; then
+        printf 'incomplete snapshot'
+        exit 1
+    fi
 fi
 exec /bin/cat "$@"
 ''')
-    env.update(REMOTE_ROOT=str(remote_root), SNAPSHOTS=str(snapshots), FAIL=str(int(transfer_fails)))
-    result = subprocess.run(["bash", str(ROOT / "scripts/pull_dump.sh"), "host.example",
-                             str(tmp_path / "output")], cwd=tmp_path, env=env, capture_output=True, timeout=15)
-    assert (result.returncode != 0) == transfer_fails
+    env.update(REMOTE_ROOT=str(remote_root), SNAPSHOTS=str(snapshots))
+    output = tmp_path / "output"
+    command = ["bash", str(ROOT / "scripts/pull_dump.sh"), "host.example", str(output)]
+
+    def collect(failure):
+        return subprocess.run(command, cwd=tmp_path, env={**env, "FAIL_STAGE": failure},
+                              capture_output=True, text=True, timeout=15)
+
+    first = collect("")
+    assert first.returncode == 0, first.stderr
+    first_dir, = output.iterdir()
+    assert f"Done: {first_dir} " in first.stdout
     assert list(snapshots.iterdir()) == []
-    dest = next((tmp_path / "output").iterdir())
-    assert not list(dest.glob(".snapshot.*"))
-    db_path = dest / "announceflow.db"
-    assert db_path.exists() != transfer_fails
-    if db_path.exists():
+
+    events.write_text("second run\n")
+    rotation.unlink()
+    stamp.unlink()
+    with sqlite3.connect(remote_db) as connection:
+        connection.execute("UPDATE marker SET value = 2")
+
+    second = collect(failed_transfer)
+    assert list(snapshots.iterdir()) == []
+    assert (first_dir / "logs/events.jsonl").read_text() == "first run\n"
+    assert (first_dir / rotation.name).read_text() == "old rotation\n"
+    assert (first_dir / stamp.name).read_text() == "{}\n"
+
+    def read_marker(dump_dir):
+        db_path = dump_dir / "announceflow.db"
         assert db_path.stat().st_mode & 0o077 == 0
         with sqlite3.connect(db_path) as conn:
-            assert conn.execute("SELECT count(*) FROM marker").fetchone() == (0,)
+            return conn.execute("SELECT value FROM marker").fetchone()[0]
+
+    assert read_marker(first_dir) == 1
+    if failed_transfer:
+        assert second.returncode != 0
+        assert "Done:" not in second.stdout
+        assert list(output.iterdir()) == [first_dir]
+    else:
+        assert second.returncode == 0, second.stderr
+        second_dir, = set(output.iterdir()) - {first_dir}
+        assert f"Done: {second_dir} " in second.stdout
+        assert {item.name for item in second_dir.iterdir()} == {"logs", "announceflow.db"}
+        assert (second_dir / "logs/events.jsonl").read_text() == "second run\n"
+        assert read_marker(second_dir) == 2

@@ -479,19 +479,14 @@ def test_auto_login_ignores_results_after_endpoint_changes(monkeypatch, outcome)
     gui.show_login_frame.assert_not_called()
 
 
-@pytest.mark.parametrize("success", [True, False])
-def test_auto_login_applies_result_to_submitted_endpoint(monkeypatch, success):
+def test_auto_login_applies_success_to_submitted_endpoint(monkeypatch):
     agent_mod = _import_agent()
     gui = _make_gui(agent_mod)
     gui.clear_frame = MagicMock()
     gui.show_login_frame = MagicMock()
     gui.agent.api_base = url = "https://speaker.example:5443"
     cookies = {"session": "test-cookie"}
-    gui.agent.login.return_value = (
-        {"success": True, "cookies": cookies}
-        if success
-        else {"success": False, "error": "invalid_credentials"}
-    )
+    gui.agent.login.return_value = {"success": True, "cookies": cookies}
     monkeypatch.setattr(agent_mod, "get_credentials", lambda _url: ("test-user", "test-input"))
     forget = MagicMock(return_value=False)
     monkeypatch.setattr(agent_mod, "delete_credentials", forget)
@@ -501,17 +496,95 @@ def test_auto_login_applies_result_to_submitted_endpoint(monkeypatch, success):
     gui._try_auto_login()
 
     gui.agent.login.assert_called_once_with(url, "test-user", "test-input")
-    assert gui.logged_in is success
-    if success:
-        gui.agent.activate_login.assert_called_once_with(url, cookies)
-        gui.show_main_frame.assert_called_once_with()
-        forget.assert_not_called()
-    else:
-        gui.agent.activate_login.assert_not_called()
+    assert gui.logged_in
+    gui.agent.activate_login.assert_called_once_with(url, cookies)
+    gui.show_main_frame.assert_called_once_with()
+    forget.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome,status", [
+    ("bad_password", 401),
+    ("forget_failed", 401),
+    ("recovery_redirect", 302),
+    ("setup_required", 409),
+    ("throttled", 429),
+    ("server_error", 500),
+])
+def test_auto_login_forgets_credentials_only_on_panel_rejection(monkeypatch, outcome, status):
+    from urllib.parse import urlsplit
+
+    import web_panel
+
+    agent_mod = _import_agent()
+    gui = _make_gui(agent_mod)
+    gui.agent = agent_mod.AnnounceFlowAgent()
+    gui.agent.api_base = url = "https://speaker.example:5443"
+    gui.clear_frame = MagicMock()
+    gui.show_login_frame = MagicMock()
+    monkeypatch.setattr(agent_mod, "tk", MagicMock())
+    monkeypatch.setattr(agent_mod, "get_icon", lambda *args, **kwargs: None)
+    credentials = ("operator", "stale-test-input")
+    saved = {url: credentials}
+    monkeypatch.setattr(agent_mod, "get_credentials", saved.get)
+
+    def forget_saved(endpoint):
+        if outcome == "forget_failed":
+            return False
+        return saved.pop(endpoint, None) is not None
+
+    forget = MagicMock(side_effect=forget_saved)
+    monkeypatch.setattr(agent_mod, "delete_credentials", forget)
+
+    config = {"admin_username": "operator", "admin_password": "current-test-input"}
+    if outcome == "setup_required":
+        config = {}
+    if outcome == "recovery_redirect":
+        config.update(admin_recovery_enabled=True, admin_recovery_username=credentials[0],
+                      admin_recovery_password=credentials[1])
+    monkeypatch.setattr(web_panel, "load_config", lambda: config)
+    monkeypatch.setattr(web_panel, "_login_attempts", {})
+    monkeypatch.setitem(web_panel.app.config, "PROPAGATE_EXCEPTIONS", False)
+    client = web_panel.app.test_client()
+    if outcome == "throttled":
+        for _ in range(web_panel.LOGIN_LIMIT):
+            client.post("/login", base_url=url)
+    if outcome == "server_error":
+        def fail_verification(*_args):
+            raise RuntimeError("simulated panel verification failure")
+
+        monkeypatch.setattr(web_panel, "password_matches", fail_verification)
+
+    responses = []
+
+    def post_to_panel(_session, endpoint, *, data, allow_redirects, timeout):
+        assert endpoint == f"{url}/login"
+        response = client.post(urlsplit(endpoint).path, base_url=url, data=data,
+                               follow_redirects=allow_redirects)
+        responses.append(response)
+        return response
+
+    monkeypatch.setattr(agent_mod.requests.Session, "post", post_to_panel)
+
+    gui._try_auto_login()
+
+    assert [response.status_code for response in responses] == [status]
+    if status == 302:
+        assert responses[0].location == "/change-password"
+    assert not gui.logged_in
+    assert gui.agent.session is None
+    gui.show_main_frame.assert_not_called()
+    message = gui.show_login_frame.call_args.kwargs["error_message"]
+    if status == 401:
         forget.assert_called_once_with(url)
-        assert "Parola sistem kasasından silinemedi." in (
-            gui.show_login_frame.call_args.kwargs["error_message"]
-        )
+        assert "Giriş bilgileri reddedildi." in message
+        assert ("Parola sistem kasasından silinemedi." in message) == (outcome == "forget_failed")
+    elif status == 409:
+        forget.assert_not_called()
+        assert message == "Sunucuda yönetici şifresi kurulumu gerekiyor."
+    else:
+        forget.assert_not_called()
+        assert message == "Giriş doğrulanamadı. Lütfen tekrar deneyin."
+    assert saved == ({} if outcome == "bad_password" else {url: credentials})
 
 
 @pytest.mark.parametrize("remember,warning", [
@@ -673,46 +746,6 @@ def test_agent_upload_requests_the_nonredirecting_response(tmp_path, status, suc
     request = agent.session.request.call_args.kwargs
     assert request["allow_redirects"] is False
     assert request["headers"]["X-Requested-With"] == "XMLHttpRequest"
-
-
-@pytest.mark.parametrize("status,location,rejected", [
-    (401, "", True), (403, "", True),
-    (429, "", False), (502, "", False), (503, "", False),
-    (200, "", False), (302, "/change-password", False), (302, "/", False),
-])
-def test_auto_login_forgets_only_on_definite_rejection(monkeypatch, status, location, rejected):
-    agent_mod = _import_agent()
-    gui = _make_gui(agent_mod)
-    gui.clear_frame = MagicMock()
-    gui.show_login_frame = MagicMock()
-    gui.agent.login = agent_mod.AnnounceFlowAgent().login
-    http = MagicMock()
-    http.__enter__.return_value = http
-    http.post.return_value.status_code = status
-    http.post.return_value.headers = {"Location": location}
-    http.cookies = {}
-    monkeypatch.setattr(agent_mod.requests, "Session", lambda: http)
-    monkeypatch.setattr(agent_mod, "tk", MagicMock())
-    monkeypatch.setattr(agent_mod, "get_icon", lambda *args, **kwargs: None)
-    url = gui.agent.api_base
-    saved = {url: ("test-user", "test-input")}
-    monkeypatch.setattr(agent_mod, "get_credentials", saved.get)
-    forget = MagicMock(side_effect=saved.pop)
-    monkeypatch.setattr(agent_mod, "delete_credentials", forget)
-
-    gui._try_auto_login()
-
-    gui.agent.activate_login.assert_not_called()
-    assert not gui.logged_in
-    message = gui.show_login_frame.call_args.kwargs["error_message"]
-    if rejected:
-        forget.assert_called_once_with(url)
-        assert url not in saved
-        assert "reddedildi" in message
-    else:
-        forget.assert_not_called()
-        assert saved[url] == ("test-user", "test-input")
-        assert "tekrar deneyin" in message
 
 
 @pytest.mark.parametrize("remember,keyring_ok", [(True, True), (False, True), (False, False)])

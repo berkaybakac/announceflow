@@ -169,6 +169,7 @@ def login():
     valid_user = config.get("admin_username")
     valid_pass = config.get("admin_password")
     needs_setup = not valid_user or not is_installation_password(valid_pass)
+    status = 200
     if request.method == "POST":
         address = request.remote_addr or "-"
         if not _allow_login(address):
@@ -201,22 +202,23 @@ def login():
                 "warning",
             )
             return redirect(url_for("change_password"))
-        else:
-            log_web(
-                "login_failed",
-                {
-                    "username": username,
-                    "remote_addr": address,
-                },
-            )
-            logger.warning(
-                "Login failed for username=%r remote_addr=%s",
-                username,
-                address,
-            )
+        log_web(
+            "login_failed",
+            {
+                "username": username,
+                "remote_addr": address,
+            },
+        )
+        logger.warning(
+            "Login failed for username=%r remote_addr=%s",
+            username,
+            address,
+        )
+        status = 409 if needs_setup else 401
+        if not needs_setup:
             flash("Hatalı kullanıcı adı veya şifre!", "error")
 
-    return render_template("login.html", needs_setup=needs_setup, provision_command=PROVISION_COMMAND)
+    return render_template("login.html", needs_setup=needs_setup, provision_command=PROVISION_COMMAND), status
 
 
 @app.route("/change-password", methods=["GET", "POST"])

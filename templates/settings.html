@@ -48,6 +48,7 @@
             </div>
         </div>
 
+        {% if agent_available %}
         <a href="/downloads/agent/latest" class="btn btn-primary"
             style="margin-top: 16px; display: inline-flex; align-items: center; gap: 8px;">
             <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 18px; height: 18px;">
@@ -56,6 +57,9 @@
             </svg>
             Agent İndir
         </a>
+        {% else %}
+        <p style="margin-top: 16px;">Bu sürümle uyumlu bir Windows Agent paketi hazırlanıp sunucuya yerleştirilmelidir.</p>
+        {% endif %}
     </div>
 </div>
 

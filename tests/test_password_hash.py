@@ -43,7 +43,7 @@ def test_unprovisioned_panel_requires_local_setup(panel, stored):
 
     for password in ("", token_urlsafe()):
         response = login(client, "operator", password)
-        assert response.status_code == 200
+        assert response.status_code == 409
         assert b'reset_admin_password.py' in response.data
         assert b'role="alert"' in response.data
         assert_no_session(client)
@@ -61,7 +61,11 @@ def test_existing_credentials_still_log_in(panel, hashed):
     password = token_urlsafe()
     stored = generate_password_hash(password) if hashed else password
     path.write_text(json.dumps({"admin_username": "operator", "admin_password": stored}))
-    assert login(client, "operator", token_urlsafe()).status_code == 200
+    rejected = login(client, "operator", token_urlsafe())
+    assert rejected.status_code == 401
+    assert "Hatalı kullanıcı adı veya şifre!" in rejected.get_data(as_text=True)
+    assert b'<form method="POST">' in rejected.data
+    assert b'role="alert"' not in rejected.data
     assert_no_session(client)
     assert login(client, "operator", password).location == "/"
     assert json.loads(path.read_text())["admin_password"] == stored
@@ -87,11 +91,11 @@ def test_persisted_retired_password_requires_shell_provisioning(panel, monkeypat
         "admin_recovery_password": stored,
     }))
     response = login(client, "operator", retired)
-    assert response.status_code == 200
+    assert response.status_code == 409
     assert b'role="alert"' in response.data and b'reset_admin_password.py' in response.data
     assert "reset_admin_password.py" in caplog.text
     assert_no_session(client)
-    assert login(client, "support", retired).status_code == 200
+    assert login(client, "support", retired).status_code == (401 if hashed else 409)
     assert_no_session(client)
     password = token_urlsafe()
     reset_admin_password(path, "operator", password)
@@ -107,7 +111,7 @@ def test_recovery_requires_explicit_enable(panel, extra):
         "admin_username": "operator", "admin_password": token_urlsafe(),
         "admin_recovery_username": "support", "admin_recovery_password": password, **extra,
     }))
-    assert login(client, "support", password).status_code == 200
+    assert login(client, "support", password).status_code == 401
     assert_no_session(client)
 
 
@@ -119,7 +123,7 @@ def test_recovery_requires_separate_password(panel):
         "admin_recovery_enabled": True, "admin_recovery_username": "support",
         "admin_recovery_password": password,
     }))
-    assert login(client, "support", password).status_code == 200
+    assert login(client, "support", password).status_code == 401
     assert_no_session(client)
 
 
@@ -142,7 +146,7 @@ def test_recovery_preserves_admin_until_new_password_saved(panel):
     assert saved["admin_username"] == "operator"
     assert check_password_hash(saved["admin_password"], new)
     client.get("/logout")
-    assert login(client, "operator", original).status_code == 200
+    assert login(client, "operator", original).status_code == 401
     assert_no_session(client)
     assert login(client, "operator", new).location == "/"
 
@@ -158,7 +162,7 @@ def test_failed_password_write_preserves_effective_password(panel, monkeypatch):
     monkeypatch.setattr(config_service.os, "replace", fail_write)
     assert client.post("/change-password", data={"password": new, "password_confirm": new}).status_code == 200
     client.get("/logout")
-    assert login(client, "operator", new).status_code == 200
+    assert login(client, "operator", new).status_code == 401
     assert_no_session(client)
     assert login(client, "operator", original).location == "/"
 
@@ -213,7 +217,7 @@ def test_recovery_consumed_only_on_committed_reset(panel):
     assert login(client, "support", recovery).location == "/change-password"
     assert client.post("/change-password", data={"password": new, "password_confirm": new}).location == "/"
     assert other.get("/change-password").location == "/login"
-    assert login(other, "support", recovery).status_code == 200
+    assert login(other, "support", recovery).status_code == 401
     assert_no_session(other)
     saved = json.loads(path.read_text())
     assert not saved["admin_recovery_enabled"]
@@ -254,7 +258,7 @@ def test_throttle_by_peer_expires_without_affecting_other_clients(panel, monkeyp
                            headers={"X-Forwarded-For": forwarded})
 
     for _ in range(10):
-        assert attempt("192.0.2.10", token_urlsafe()).status_code == 200
+        assert attempt("192.0.2.10", token_urlsafe()).status_code == 401
     throttled = attempt("192.0.2.10", password, "192.0.2.11")
     assert throttled.status_code == 429
     assert int(throttled.headers["Retry-After"]) <= 60

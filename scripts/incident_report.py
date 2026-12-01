@@ -32,8 +32,7 @@ DEFAULT_DB = "announceflow.db"
 # fixed UTC+3 (Turkey has observed no DST since 2016).
 _PRE_FIX_LOCAL_OFFSET = timedelta(hours=3)
 
-# Pure noise, proven during the 2026-09 field analysis: this event accounted
-# for 97.7% of event log volume and carries no per-incident signal.
+# Exclude periodic queue-health events from the incident timeline.
 _NOISY_EVENTS = {"announcement_queue_health"}
 
 

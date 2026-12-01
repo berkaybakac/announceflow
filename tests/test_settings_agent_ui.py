@@ -91,7 +91,9 @@ def test_settings_shows_agent_card_missing_state(monkeypatch):
     html = resp.get_data(as_text=True)
     assert "Windows Agent" in html
     assert "Yok" in html
-    assert "Agent İndir" in html
+    assert 'href="/downloads/agent/latest"' not in html
+    assert "Agent İndir" not in html
+    assert "Bu sürümle uyumlu bir Windows Agent paketi hazırlanıp sunucuya yerleştirilmelidir." in html
     assert "Son Güncelleme" not in html
     assert "Teknik ekip Windows Agent uygulamasını buradan indirip kurabilir." not in html
 
@@ -128,6 +130,9 @@ def test_settings_shows_agent_card_available_state(monkeypatch):
     assert "Windows Agent" in html
     assert "Hazır" in html
     assert "7.00 MB" in html
+    assert 'href="/downloads/agent/latest"' in html
+    assert "Agent İndir" in html
+    assert "Bu sürümle uyumlu bir Windows Agent paketi" not in html
     assert "Son Güncelleme" not in html
 
 

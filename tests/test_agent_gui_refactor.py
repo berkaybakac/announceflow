@@ -8,6 +8,7 @@ Validates the V2 GUI changes:
 """
 import os
 import sys
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import pytest
@@ -304,28 +305,66 @@ class TestModernButtonEnhancements:
 
 
 class TestActionCallbacksUseStatusBar:
-    def test_start_music_success_shows_status(self):
-        """start_music success should call _show_status, not messagebox."""
+    @pytest.mark.parametrize("busy,playback_succeeds", [
+        (True, True),
+        (False, False),
+        (False, True),
+    ], ids=["busy", "playback-failure", "started"])
+    def test_start_music_checks_playlist_start_result(self, monkeypatch, busy, playback_succeeds):
+        from routes import playlist_routes
+        from web_panel import app
+
+        agent_mod = _import_agent()
         gui = _make_gui()
+        gui.agent = agent_mod.AnnounceFlowAgent()
+        gui.agent.api_base = "http://speaker.example:5001"
+        gui.agent.session = MagicMock()
+        gui._music_active = False
+        gui._refresh_music_buttons = MagicMock()
         gui._btn_music_start = MagicMock()
         gui._btn_music_start.winfo_exists.return_value = True
         gui._status_label = MagicMock()
         gui._status_label.winfo_exists.return_value = True
 
-        captured = {}
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["logged_in"] = True
+        player = MagicMock()
+        player.play_playlist.return_value = playback_succeeds
+        monkeypatch.setattr(playlist_routes, "get_player", lambda: player)
+        monkeypatch.setattr(playlist_routes, "_reject_if_outside_working_hours", lambda: None)
+        monkeypatch.setattr(playlist_routes, "_reject_if_stream_active", lambda: None)
+        monkeypatch.setattr(playlist_routes.db, "get_all_media_files", lambda _kind: [{"filepath": "track.mp3"}])
+        responses = []
 
-        def fake_submit(fn, *, on_success=None, on_error=None):
-            captured["on_success"] = on_success
+        def request(*, method, url, timeout, allow_redirects):
+            path = "/api/playlist/start-all"
+            assert (method, url, allow_redirects) == ("POST", f"{gui.agent.api_base}{path}", False)
+            panel_response = client.post(path)
+            responses.append(panel_response)
+            response = agent_mod.requests.Response()
+            response.status_code = panel_response.status_code
+            response._content = panel_response.data
+            return response
 
-        gui._submit_network_job = fake_submit
-        gui.start_music()
+        gui.agent.session.request.side_effect = request
+        gui._submit_network_job = lambda fn, *, on_success: on_success(fn())
 
-        # Simulate success callback
-        captured["on_success"](True)
+        with playlist_routes._start_all_lock if busy else nullcontext():
+            gui.start_music()
 
-        # Status label should be updated (not messagebox)
-        gui._status_label.config.assert_called()
-        assert "başlatıldı" in str(gui._status_label.config.call_args).lower()
+        started = playback_succeeds and not busy
+        assert [response.status_code for response in responses] == [200]
+        if busy:
+            assert responses[0].json == {"success": False, "reason": "busy"}
+            player.play_playlist.assert_not_called()
+        else:
+            assert responses[0].json == {"success": started, "tracks": 1}
+            player.play_playlist.assert_called_once_with()
+        assert gui._music_active is started
+        assert gui._refresh_music_buttons.call_count == int(started)
+        status = gui._status_label.config.call_args.kwargs["text"]
+        assert status == ("Müzik başlatıldı" if started else "Müzik başlatılamadı")
 
     def test_stop_music_success_shows_status(self):
         """stop_music success should call _show_status."""

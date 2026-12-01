@@ -22,7 +22,7 @@ Standard and clean delivery install OS audio packages and enable the systemd uni
 
 ## Windows release and distribution
 
-CI builds and self-tests the EXE on `main` and `v*` tags. To stage a local copy, check out the intended revision on Windows. From the repository root, run the following in PowerShell with an active Python 3.11 environment. A source build uses the version in `agent/_version.py`, which defaults to `dev`. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Tag workflow](../.github/workflows/release-windows-agent.yml)
+CI builds and self-tests the EXE on `main` and `v*` tags. GitHub Releases are reserved for release notes. Stage an approved matching build in `agent/releases/AnnounceFlowAgent.exe` if available. To build and test a local copy, check out the intended revision on Windows. From the repository root, run the following in PowerShell with an active Python 3.11 environment. A source build uses the version in `agent/_version.py`, which defaults to `dev`. [Build workflow](../.github/workflows/build-windows-agent.yml) · [Tag workflow](../.github/workflows/release-windows-agent.yml)
 
 ```powershell
 Set-Location .\agent -ErrorAction Stop
@@ -44,7 +44,7 @@ try {
 }
 ```
 
-The Settings page serves `agent/releases/AnnounceFlowAgent.exe` from the deployment checkout. If you deploy from another machine, copy the tested EXE to that path in its matching checkout. Use `field-update` for an installed site, then sign in to the panel and verify the download in Settings.
+The Settings page serves the staged EXE from the deployment checkout. If you deploy from another machine, copy the tested EXE to the same path in its matching checkout. Use `field-update` for an installed site. If you staged an EXE, sign in to the panel and verify the download in Settings.
 
 Enter the full installation URL and port in the agent. LAN discovery checks the expected installation ID when known and asks you to confirm a suggested address before signing in. The agent reads `agent_config.local.json` in its working directory and falls back to `agent_config.json`. Close the window to stop its sender and exit.
 
@@ -98,7 +98,7 @@ Recovery uses the normal sign-in form and opens a restricted password-change ses
 
 ## Read a field dump
 
-From the repository root, export `PI_USER` as the device SSH account. The collector copies `logs/`, `announceflow.log*` and the release stamp from the default installation directory. It streams a consistent backup of `announceflow.db`, removes the remote scratch file on exit and replaces the local snapshot after a successful transfer. Collect relocated logs separately. The installed service opens `announceflow.db` in its working directory. Changing `database_path` in `config.json` has no effect. The collector excludes `config.json` and `.env`. Keep dumps private. Logs and databases may contain installation identifiers, media names and operator activity.
+From the repository root, export `PI_USER` as the device SSH account. Each completed dump contains `logs/` from the default installation directory and a consistent SQLite backup named `announceflow.db`. The top-level application logs (`announceflow.log*`) and release stamp (`release_stamp.json`) are included when present. The collector publishes a new directory for each successful run, removes incomplete local staging on error and removes the remote scratch file on exit. Collect relocated logs separately. The installed service opens `announceflow.db` in its working directory. Changing `database_path` in `config.json` has no effect. The collector excludes `config.json` and `.env`. Keep dumps private. Logs and databases may contain installation identifiers, media names and operator activity.
 
 ```bash
 scripts/pull_dump.sh "<device-host>" "$HOME/announceflow-dumps"

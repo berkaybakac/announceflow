@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SDL_AUDIODRIVER: dummy  # headless runner has no real audio device
+      ANNOUNCEFLOW_REQUIRE_RECEIVER_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +27,11 @@ jobs:
         run: |
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
+
+      - name: Install receiver test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       - name: Run tests
         run: python -m pytest -q
