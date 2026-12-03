@@ -1,23 +1,19 @@
 # AnnounceFlow
 
-I built in-store audio for retail staff to run playlists, scheduled announcements and live Windows audio. The 6 October 2026 deployment record lists four locations.
+I built in-store audio for playlists, scheduled announcements and live Windows audio. Deployments are documented at four locations.
 
-Staff manage playback in a browser. Each Raspberry Pi plays saved audio with the PC offline, following configured trading hours and prayer pauses. The Windows agent streams PC audio to the same speakers.
-
-Customer use is documented from January 2026. As sole engineer, I owned requirements, deployment and field support. Sender and receiver telemetry helped me diagnose interruptions. Field updates preserved music and schedules.
-
-**Stack** · Python, Flask, SQLite, Linux (Raspberry Pi), Windows, UDP.
-
-One store logged audio activity on **126 dates** from 25 July through the morning of 28 November 2026.
+I built the Python playback service on Raspberry Pi. It keeps playing saved audio while the PC is offline, following trading hours and prayer pauses. I used sender and receiver telemetry to investigate audio interruptions and shipped updates that preserved music and schedules.
 
 [Production results](#in-production) · [Architecture](#architecture) · [Field diagnostics](docs/OPERATIONS.md#read-a-field-dump) · [Case study](https://github.com/berkaybakac/announceflow-case-study)
 
 ## In production
 
+The earliest documented customer use dates to January 2026. The 6 October 2026 deployment record lists four locations. One store logged audio activity on **126 dates** from 25 July through the morning of 28 November 2026.
+
 | Store use in 2026 | What the logs show |
 | --- | --- |
 | Playlists | **2,719 playlist track starts**. One store logged 2,169 on 64 dates (6 July–3 October), the other 550 (25 July–28 November morning). |
-| Announcements | At one store, **124 catalogued scheduled dispatches** matched player-start logs by filename within ten seconds (28 July–28 November morning). By 6 October, that store had logged **71 scheduled dispatches on 71 dates**. Its snapshot showed one daily 09:00 rule. |
+| Announcements | At one store, **124 catalogued scheduled dispatches** matched player-start logs by filename within ten seconds (28 July–28 November morning). The application log for 25 July through 6 October 2026 recorded **71 catalogued scheduled dispatches on 71 dates**. The 6 October snapshot showed one daily 09:00 rule. |
 | Prayer pauses | **227 playlist-state saves for prayer pauses** across two stores, 6 July–3 October and 25 July–6 October, respectively. |
 | Live audio | **656.5 streaming hours across 682 sessions** reconstructed from a separate returned pilot’s application log, 13 March–24 August. |
 
